@@ -47,6 +47,26 @@
     set: (patch) => ipcRenderer.invoke('za-privacy:set', patch),
   };
 
+  const crmApi = {
+    listContacts: (options) => ipcRenderer.invoke('za-crm:list-contacts', options || {}),
+    getContact: (convId) => ipcRenderer.invoke('za-crm:get-contact', convId),
+    upsertContact: (patch) => ipcRenderer.invoke('za-crm:upsert-contact', patch || {}),
+    listNotes: (options) => ipcRenderer.invoke('za-crm:list-notes', options || {}),
+    addNote: (patch) => ipcRenderer.invoke('za-crm:add-note', patch || {}),
+    updateNote: (id, patch) => ipcRenderer.invoke('za-crm:update-note', id, patch || {}),
+    deleteNote: (id) => ipcRenderer.invoke('za-crm:delete-note', id),
+    restoreNote: (id) => ipcRenderer.invoke('za-crm:restore-note', id),
+  };
+
+  const agentApi = {
+    getStatus: () => ipcRenderer.invoke('za-agent:get-status'),
+    getStats: () => ipcRenderer.invoke('za-agent:get-stats'),
+    listMessages: (options) => ipcRenderer.invoke('za-agent:list-messages', options || {}),
+    searchMessages: (query, options) => ipcRenderer.invoke('za-agent:search-messages', Object.assign({}, options || {}, { query })),
+    generateReport: (options) => ipcRenderer.invoke('za-agent:generate-report', options || {}),
+    listReports: (options) => ipcRenderer.invoke('za-agent:list-reports', options || {}),
+  };
+
   try {
     contextBridge.exposeInMainWorld('zaSetup', setupApi);
   } catch (_) {
@@ -58,6 +78,33 @@
   } catch (_) {
     window.zaPrivacy = privacyApi;
   }
+
+  try {
+    contextBridge.exposeInMainWorld('zaCrm', crmApi);
+  } catch (_) {
+    window.zaCrm = crmApi;
+  }
+
+  try {
+    contextBridge.exposeInMainWorld('zaAgent', agentApi);
+  } catch (_) {
+    window.zaAgent = agentApi;
+  }
+
+  let agentHookNonce = '';
+
+  window.addEventListener('message', (event) => {
+    try {
+      const data = event.data;
+      if (!data || data.__zaluxAgent !== 1) return;
+      if (!agentHookNonce || data.nonce !== agentHookNonce) return;
+      if (data.type === 'events' && Array.isArray(data.payload)) {
+        ipcRenderer.send('za-agent:events', data.payload.slice(0, 200));
+      } else if (data.type === 'diagnostics' && data.payload && typeof data.payload === 'object') {
+        ipcRenderer.send('za-agent:diagnostics', data.payload);
+      }
+    } catch (_) {}
+  });
 
   if (process.env.ZALUX_DEV === '1') {
     const devEmit = (evt) => {
@@ -80,12 +127,12 @@
     } catch (_) {}
   });
 
-  function mountSetupUi() {
+  function injectRendererScript(fileName, prefix) {
     try {
       if (!location.pathname.endsWith('/pc-dist/index.html')) return;
-      const uiPath = path.join(__dirname, 'za-setup-ui.js');
-      if (!fs.existsSync(uiPath)) return;
-      const code = fs.readFileSync(uiPath, 'utf8');
+      const scriptPath = path.join(__dirname, fileName);
+      if (!fs.existsSync(scriptPath)) return;
+      const code = (prefix || '') + fs.readFileSync(scriptPath, 'utf8');
       if (webFrame && typeof webFrame.executeJavaScript === 'function') {
         webFrame.executeJavaScript(code).catch(() => {});
       } else {
@@ -97,9 +144,37 @@
     } catch (_) {}
   }
 
+  function mountAgentHook() {
+    if (!location.pathname.endsWith('/pc-dist/index.html')) return;
+    try {
+      if (!agentHookNonce) {
+        agentHookNonce = require('crypto').randomBytes(16).toString('hex');
+      }
+      injectRendererScript('za-agent-hook.js', `window.__zaluxAgentNonce=${JSON.stringify(agentHookNonce)};\n`);
+    } catch (_) {}
+  }
+
+  function mountSetupUi() {
+    injectRendererScript('za-setup-ui.js');
+  }
+
+  function mountCrmUi() {
+    injectRendererScript('za-crm-ui.js');
+  }
+
+  try {
+    if (location.pathname.endsWith('/pc-dist/index.html')) mountAgentHook();
+  } catch (_) {}
+
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', mountSetupUi);
+    document.addEventListener('DOMContentLoaded', () => {
+      mountAgentHook();
+      mountSetupUi();
+      mountCrmUi();
+    });
   } else {
+    mountAgentHook();
     mountSetupUi();
+    mountCrmUi();
   }
 })();

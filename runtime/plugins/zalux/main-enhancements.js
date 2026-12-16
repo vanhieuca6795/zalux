@@ -995,6 +995,104 @@ function setupWindowEnhancements(origSetBadgeCount) {
   });
 }
 
+let agentState = null;
+
+function setupAgent() {
+  if (agentState) return agentState;
+  let readyPromise = null;
+  let store = null;
+  let listener = null;
+  let dbSource = null;
+
+  const ensureReady = () => {
+    if (!readyPromise) {
+      readyPromise = (async () => {
+        const { AgentStore } = require('./agent-store');
+        const { AgentListener } = require('./agent-listener');
+        const { ZaloDbSource } = require('./zalo-db-source');
+        const userData = app.getPath('userData');
+        store = new AgentStore({ dbPath: path.join(userData, 'zalux-agent.db') });
+        await store.open();
+        dbSource = new ZaloDbSource({
+          store,
+          userDataDir: userData,
+          pollInterval: 15000,
+          logger: console,
+        });
+        listener = new AgentListener({ store, dbSource, logger: console });
+        await listener.start();
+        return { store, listener };
+      })().catch((err) => {
+        console.warn('[Zalux Agent] Không khởi tạo được:', err && err.message ? err.message : err);
+        readyPromise = null;
+        throw err;
+      });
+    }
+    return readyPromise;
+  };
+
+  const handle = (channel, fn) => {
+    ipcMain.handle(channel, async (_event, ...args) => {
+      const ctx = await ensureReady();
+      return fn(ctx, ...args);
+    });
+  };
+
+  handle('za-crm:list-contacts', ({ store: s }, options) => s.listContacts(options || {}));
+  handle('za-crm:get-contact', ({ store: s }, convId) => s.getContact(convId));
+  handle('za-crm:upsert-contact', ({ store: s }, patch) => s.upsertContact(patch || {}));
+  handle('za-crm:list-notes', ({ store: s }, options) => s.listNotes(options || {}));
+  handle('za-crm:add-note', ({ store: s }, patch) => s.addNote(patch || {}));
+  handle('za-crm:update-note', ({ store: s }, id, patch) => s.updateNote(id, patch || {}));
+  handle('za-crm:delete-note', ({ store: s }, id) => s.deleteNote(id));
+  handle('za-crm:restore-note', ({ store: s }, id) => s.restoreNote(id));
+
+  handle('za-agent:get-status', async ({ store: s, listener: l }) => ({
+    listener: l.getStatus(),
+    stats: await s.getStats(),
+  }));
+  handle('za-agent:get-stats', ({ store: s }) => s.getStats());
+  handle('za-agent:list-messages', ({ store: s }, options) => s.listMessages(options || {}));
+  handle('za-agent:search-messages', ({ store: s }, payload) => {
+    const opts = payload && typeof payload === 'object' ? payload : {};
+    return s.searchMessages(opts.query, opts);
+  });
+  handle('za-agent:generate-report', ({ store: s }, options) => {
+    const { generateReport } = require('./agent-report');
+    return generateReport(s, options || {});
+  });
+  handle('za-agent:list-reports', ({ store: s }, options) => s.listReports(options || {}));
+
+  ipcMain.on('za-agent:events', (_event, events) => {
+    if (!Array.isArray(events) || !events.length) return;
+    ensureReady()
+      .then(({ listener: l }) => l.ingest(events.slice(0, 200), 'bridge'))
+      .catch((err) => console.warn('[Zalux Agent] Lỗi nhận sự kiện:', err && err.message ? err.message : err));
+  });
+
+  ipcMain.on('za-agent:diagnostics', (_event, diag) => {
+    if (!listener) return;
+    try { listener.reportDiagnostics(diag); } catch (_) {}
+  });
+
+  app.whenReady().then(() => {
+    ensureReady().catch(() => {});
+  });
+
+  app.on('before-quit', () => {
+    try { if (listener) listener.stop(); } catch (_) {}
+    try { if (store) store.close().catch(() => {}); } catch (_) {}
+  });
+
+  agentState = {
+    ensureReady,
+    get store() { return store; },
+    get listener() { return listener; },
+    get dbSource() { return dbSource; },
+  };
+  return agentState;
+}
+
 function init() {
   if (initialized || process.platform !== 'linux') return;
   initialized = true;
@@ -1050,6 +1148,7 @@ function init() {
 
   setupPrivacy();
   setupSoundService();
+  setupAgent();
   setupWindowEnhancements(origSetBadgeCount);
   if (process.env.ZALUX_DEV === '1') {
     try {
