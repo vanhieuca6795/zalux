@@ -371,8 +371,8 @@
       .zc-section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
       .zc-section-head h4 { margin: 0; font-size: 14px; font-weight: 650; }
       .zc-count { color: var(--zc-faint); font-size: 12px; }
-      .zc-note-form-row { display: grid; grid-template-columns: minmax(120px, 160px) minmax(140px, 180px) auto; gap: 8px; align-items: end; }
-      .zc-note-form-row .zc-btn { min-height: 36px; }
+      .zc-note-form-row { display: grid; grid-template-columns: minmax(120px, 160px) minmax(140px, 180px) max-content; gap: 8px; align-items: end; }
+      .zc-note-form-row .zc-btn { min-height: 36px; justify-self: start; }
       .zc-notes-list { display: flex; flex-direction: column; gap: 8px; }
       .zc-note {
         padding: 10px 12px; border-radius: var(--zc-radius-inner);
@@ -385,7 +385,7 @@
       .zc-note-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13.5px; line-height: 1.5; }
       .zc-note-text.is-done { color: var(--zc-muted); text-decoration: line-through; }
       .zc-note-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-      .zc-note-meta select { width: auto; min-height: 30px; padding: 4px 8px; font-size: 12.5px; }
+      #za-crm-dialog .zc-note-meta select { width: auto; min-height: 30px; padding: 4px 8px; font-size: 12.5px; }
       .zc-note-due { font-size: 12px; color: var(--zc-muted); }
       .zc-note-due.is-overdue { color: var(--zc-warn); font-weight: 600; }
       .zc-note-actions { margin-inline-start: auto; display: flex; gap: 6px; }
