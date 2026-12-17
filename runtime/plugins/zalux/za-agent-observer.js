@@ -15,37 +15,13 @@
     'za-setup-modal',
     'div_main_tabmsg',
   ]);
-  const CONV_ATTRS = [
-    'data-convid',
-    'data-conv-id',
-    'data-conversation-id',
-    'data-conversationid',
-    'data-thread-id',
-    'data-threadid',
-    'data-chat-id',
-    'data-chatid',
-    'data-group-id',
-    'data-groupid',
-    'data-cid',
-  ];
-  const CONV_SELECTOR = CONV_ATTRS.map((attr) => `[${attr}]`).join(',');
-  const MESSAGE_SELECTORS = [
-    '[data-msgid]',
-    '[data-msg-id]',
-    '[data-message-id]',
-    '[class*="msg-item"]',
-    '[class*="message-item"]',
-    '[class*="chat-message"]',
-    '[class*="message-bubble"]',
-    '[class*="msg-bubble"]',
-    '[class*="bubble-msg"]',
-    '[id^="msg_"]',
-    '[id^="message_"]',
-  ];
+  const CONV_SELECTOR = '.conv-item';
+  const CONV_ACTIVE_SELECTOR = '.conv-item.selected, .conv-item.active, .conv-item.is-selected';
+  const CHAT_ITEM_SELECTOR = '.chat-item';
 
   const selectedIds = new Set();
   const reportedKnown = new Map();
-  const domNodeLastText = new WeakMap();
+  const domNodeLastSignature = new WeakMap();
   const sentKeys = new Set();
   const networkSentKeys = new Set();
   let lastSelectionFetch = 0;
@@ -54,7 +30,7 @@
   let lastCurrentReportAt = 0;
 
   function cleanLabel(value) {
-    return String(value || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+    return String(value || '').replace(/\s+/g, ' ').trim().slice(0, 160);
   }
 
   function cleanText(value) {
@@ -65,17 +41,15 @@
     if (raw === null || raw === undefined) return '';
     let id = String(raw).trim();
     if (!id) return '';
-    try { id = decodeURIComponent(id); } catch (_) {}
     if (!ID_RE.test(id)) return '';
     const lower = id.toLowerCase();
-    if (EXCLUDED_IDS.has(lower) || /^div_/.test(lower) || /^za-/.test(lower)) return '';
+    if (EXCLUDED_IDS.has(lower) || /^(div_|tab_|btn_|icon_|za-)/.test(lower)) return '';
+    if (/^-\d+$/.test(id)) return '';
     return id;
   }
 
-  function classAndId(el) {
-    if (!el) return '';
-    const cls = typeof el.className === 'string' ? el.className : '';
-    return `${cls} ${el.id || ''}`;
+  function cleanIdValue(value) {
+    return String(value === undefined || value === null ? '' : value).trim().slice(0, 128);
   }
 
   function isExcludedNode(node) {
@@ -83,176 +57,416 @@
     return Boolean(node.closest('#za-setup-overlay, #za-setup-tab, .za-toast'));
   }
 
-  function hasConvHint(el) {
-    return /(conversation|conv|chat|thread|contact|friend|dialog|header|panel)/i.test(classAndId(el));
-  }
-
-  function hasListHint(el) {
-    const hint = classAndId(el);
-    if (/(message|msg-bubble|bubble)/i.test(hint)) return false;
-    return /(conversation|conv|chat|thread|contact|friend|sidebar|leftbar|list)/i.test(hint);
-  }
-
-  function isActiveElement(el) {
-    if (!el) return false;
-    const hint = classAndId(el);
-    if (/(^|[\s_-])(active|selected|current|open|is-active|is-selected)([\s_-]|$)/i.test(hint)) return true;
-    if (typeof el.getAttribute === 'function') {
-      if (el.getAttribute('aria-selected') === 'true') return true;
-      if (el.getAttribute('aria-current') === 'true') return true;
-    }
-    return false;
-  }
-
-  function isVisible(el) {
-    if (!el || !el.isConnected) return false;
+  function getFiber(node) {
+    if (!node || typeof node !== 'object') return null;
     try {
-      const rect = el.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) return false;
-      const style = window.getComputedStyle(el);
-      return style.display !== 'none' && style.visibility !== 'hidden' && style.opacity !== '0';
-    } catch (_) {
-      return false;
+      const keys = Object.keys(node);
+      for (const key of keys) {
+        if (key.indexOf('__reactInternalInstance$') === 0 || key.indexOf('__reactFiber$') === 0) {
+          return node[key];
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  function getEventProps(node) {
+    if (!node || typeof node !== 'object') return null;
+    try {
+      const keys = Object.keys(node);
+      for (const key of keys) {
+        if (key.indexOf('__reactEventHandlers$') === 0 || key.indexOf('__reactProps$') === 0) {
+          return node[key];
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  function eachFiberProps(node, visit) {
+    let fiber = getFiber(node);
+    const seen = new Set();
+    let depth = 0;
+    while (fiber && depth < 28 && !seen.has(fiber)) {
+      seen.add(fiber);
+      try {
+        if (fiber.memoizedProps) visit(fiber.memoizedProps);
+        if (fiber.pendingProps && fiber.pendingProps !== fiber.memoizedProps) visit(fiber.pendingProps);
+        if (fiber.stateNode && typeof fiber.stateNode === 'object') {
+          if (fiber.stateNode.props) visit(fiber.stateNode.props);
+          if (fiber.stateNode.state) visit(fiber.stateNode.state);
+        }
+      } catch (_) {}
+      fiber = fiber.return;
+      depth++;
     }
+    const eventProps = getEventProps(node);
+    if (eventProps) visit(eventProps);
   }
 
-  function isInSidebar(node) {
-    if (!node || typeof node.closest !== 'function') return false;
-    return Boolean(node.closest('[class*="conversation-list"],[class*="conv-list"],[class*="chat-list"],[class*="sidebar"],[class*="leftbar"],#main-tab'));
+  function isConversationLike(value) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+    if (value.userId === undefined || value.userId === null) return false;
+    if (!normalizeId(value.userId)) return false;
+    return Boolean(
+      value.displayName !== undefined ||
+      value.dName !== undefined ||
+      value.name !== undefined ||
+      value.zaloName !== undefined ||
+      value.title !== undefined ||
+      value.isGroup !== undefined ||
+      value.avatar !== undefined ||
+      value.avatarUrl !== undefined ||
+      value.lastMessage !== undefined ||
+      value.lastSmsLocalId !== undefined ||
+      value.lastMsg !== undefined ||
+      value.conversationType !== undefined
+    );
   }
 
-  function readIdFromAttrs(el) {
-    if (!el || typeof el.getAttribute !== 'function') return '';
-    for (const attr of CONV_ATTRS) {
-      const value = el.getAttribute(attr);
-      if (value) {
-        const id = normalizeId(value);
-        if (id) return id;
+  function isMessageLike(value) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+    const hasId = value.msgId !== undefined || value.globalMsgId !== undefined ||
+      value.cliMsgId !== undefined || value.msg_id !== undefined || value.messageId !== undefined;
+    const hasPeer = value.conversationId !== undefined || value.convId !== undefined ||
+      value.fromUid !== undefined || value.uidFrom !== undefined || value.toUid !== undefined;
+    const hasBody = value.message !== undefined || value.content !== undefined ||
+      value.msgType !== undefined || value.type !== undefined || value.text !== undefined;
+    return Boolean(hasId && hasPeer && hasBody);
+  }
+
+  function findNestedConversation(root) {
+    const queue = [{ value: root, depth: 0 }];
+    const seen = new Set();
+    let visited = 0;
+    while (queue.length && visited < 80) {
+      const item = queue.shift();
+      const value = item.value;
+      if (!value || typeof value !== 'object' || seen.has(value)) continue;
+      seen.add(value);
+      visited++;
+      if (Array.isArray(value)) {
+        if (item.depth < 2) {
+          for (let i = 0; i < Math.min(value.length, 10); i++) {
+            if (value[i] && typeof value[i] === 'object') queue.push({ value: value[i], depth: item.depth + 1 });
+          }
+        }
+        continue;
+      }
+      if (isConversationLike(value)) return value;
+      if (item.depth >= 2) continue;
+      let keys = 0;
+      for (const key of Object.keys(value)) {
+        if (keys++ > 35) break;
+        if (key === 'children' || key === 'child' || key === 'return' || key === 'sibling' || key === 'stateNode' || key === '_owner' || key === 'ref') continue;
+        const child = value[key];
+        if (child && typeof child === 'object') queue.push({ value: child, depth: item.depth + 1 });
       }
     }
-    return '';
+    return null;
   }
 
-  function readDataId(el) {
-    if (!el || typeof el.getAttribute !== 'function') return '';
-    const value = el.getAttribute('data-id');
-    if (!value) return '';
-    if (!hasConvHint(el) && !hasConvHint(el.parentElement)) return '';
-    return normalizeId(value);
-  }
-
-  function findNameForElement(el) {
-    if (!el) return '';
-    const attrLabel = el.getAttribute && (el.getAttribute('data-conversation-name') || el.getAttribute('data-conv-name') || el.getAttribute('title') || el.getAttribute('aria-label'));
-    if (attrLabel) {
-      const clean = cleanLabel(attrLabel);
-      if (clean) return clean;
-    }
-    const selectors = [
-      '[data-conversation-name]',
-      '[data-conv-name]',
-      '[class*="conversation-name"]',
-      '[class*="conv-name"]',
-      '[class*="chat-name"]',
-      '[class*="conversation-title"]',
-      '[class*="chat-title"]',
-      '[class*="name"]',
-      '[class*="title"]',
-      '.truncate',
-    ];
-    for (const selector of selectors) {
-      let child = null;
-      try { child = el.querySelector(selector); } catch (_) {}
-      if (!child || isExcludedNode(child)) continue;
-      const label = cleanLabel(child.getAttribute && (child.getAttribute('title') || child.getAttribute('aria-label')) || child.textContent);
-      if (label) return label;
-    }
-    return cleanLabel(el.textContent);
-  }
-
-  function findHeaderName() {
-    const selectors = [
-      '[class*="chat-header"]',
-      '[class*="conversation-header"]',
-      '[class*="conv-header"]',
-      '[class*="header-chat"]',
-      'header',
-    ];
-    for (const selector of selectors) {
-      let nodes = [];
-      try { nodes = document.querySelectorAll(selector); } catch (_) { continue; }
-      for (const node of nodes) {
-        if (isExcludedNode(node) || !isVisible(node)) continue;
-        let target = node;
-        try {
-          const inner = node.querySelector('[class*="name"],[class*="title"],[class*="header-title"]');
-          if (inner) target = inner;
-        } catch (_) {}
-        const label = cleanLabel(target.getAttribute && (target.getAttribute('title') || target.getAttribute('aria-label')) || target.textContent);
-        if (label && label.length <= 100 && !/^\d+$/.test(label)) return label;
+  function findNestedMessage(root) {
+    const queue = [{ value: root, depth: 0 }];
+    const seen = new Set();
+    let visited = 0;
+    while (queue.length && visited < 90) {
+      const item = queue.shift();
+      const value = item.value;
+      if (!value || typeof value !== 'object' || seen.has(value)) continue;
+      seen.add(value);
+      visited++;
+      if (Array.isArray(value)) {
+        if (item.depth < 2) {
+          for (let i = 0; i < Math.min(value.length, 8); i++) {
+            if (value[i] && typeof value[i] === 'object') queue.push({ value: value[i], depth: item.depth + 1 });
+          }
+        }
+        continue;
+      }
+      if (isMessageLike(value)) return value;
+      if (item.depth >= 2) continue;
+      let keys = 0;
+      for (const key of Object.keys(value)) {
+        if (keys++ > 35) break;
+        if (key === 'children' || key === 'child' || key === 'return' || key === 'sibling' || key === 'stateNode' || key === '_owner' || key === 'ref') continue;
+        const child = value[key];
+        if (child && typeof child === 'object') queue.push({ value: child, depth: item.depth + 1 });
       }
     }
-    return '';
+    return null;
   }
 
-  function idFromUrl() {
-    const href = String(location.href || '');
-    const patterns = [
-      /[?&#](?:conv[_-]?id|conversation[_-]?id|thread[_-]?id|chat[_-]?id|cid)=([^&#\s]+)/i,
-      /\/(?:conversation|conversations|chat|chats|thread|threads|messages?)\/([A-Za-z0-9_.:@-]{1,128})(?:[/?#]|$)/i,
-    ];
-    for (const pattern of patterns) {
-      const match = href.match(pattern);
-      if (!match) continue;
-      const id = normalizeId(match[1]);
-      if (id) return id;
-    }
-    return '';
-  }
-
-  function findCurrentConversation() {
-    const candidates = [];
-    const urlId = idFromUrl();
-    if (urlId) candidates.push({ id: urlId, name: findHeaderName(), score: 100 });
-
-    let attrNodes = [];
-    try { attrNodes = document.querySelectorAll(CONV_SELECTOR); } catch (_) {}
-    let processed = 0;
-    for (const el of attrNodes) {
-      if (processed++ > 600 || isExcludedNode(el)) continue;
-      const id = readIdFromAttrs(el);
-      if (!id) continue;
-      let score = 20;
-      if (hasConvHint(el)) score += 20;
-      if (isActiveElement(el) || isActiveElement(el.parentElement)) score += 40;
-      if (isVisible(el)) score += 15;
-      if (/header|title|top|info/i.test(classAndId(el))) score += 10;
-      candidates.push({ id, name: findNameForElement(el), score });
-    }
-
-    let dataIdNodes = [];
-    try { dataIdNodes = document.querySelectorAll('[data-id]'); } catch (_) {}
-    processed = 0;
-    for (const el of dataIdNodes) {
-      if (processed++ > 400 || isExcludedNode(el)) continue;
-      if (!hasConvHint(el)) continue;
-      const activeParent = typeof el.closest === 'function'
-        ? el.closest('[class*="conv"],[class*="chat"],[class*="thread"],[class*="item"]')
-        : null;
-      if (!isActiveElement(el) && !isActiveElement(activeParent)) continue;
-      const id = readDataId(el);
-      if (!id) continue;
-      candidates.push({ id, name: findNameForElement(el), score: 45 + (isVisible(el) ? 10 : 0) });
-    }
-
-    if (!candidates.length) return null;
-    candidates.sort((a, b) => {
-      if (b.score !== a.score) return b.score - a.score;
-      return (b.name ? 1 : 0) - (a.name ? 1 : 0);
+  function getConversationData(node) {
+    let conversation = null;
+    eachFiberProps(node, (props) => {
+      if (conversation || !props || typeof props !== 'object') return;
+      const candidates = [props.conversation, props.conv, props.conversationInfo, props.chatInfo, props.item, props.data];
+      for (const cand of candidates) {
+        if (isConversationLike(cand)) {
+          conversation = cand;
+          return;
+        }
+        if (Array.isArray(cand)) {
+          for (let i = 0; i < Math.min(cand.length, 10); i++) {
+            if (isConversationLike(cand[i])) {
+              conversation = cand[i];
+              return;
+            }
+          }
+        }
+      }
+      if (isConversationLike(props)) {
+        conversation = props;
+        return;
+      }
+      const nested = findNestedConversation(props);
+      if (nested) conversation = nested;
     });
-    const best = candidates[0];
-    const name = best.name || findHeaderName() || best.id;
-    return { id: best.id, name };
+    if (!conversation) return null;
+    const id = normalizeId(conversation.userId);
+    if (!id) return null;
+    const name = cleanLabel(
+      conversation.displayName ||
+      conversation.dName ||
+      conversation.name ||
+      conversation.zaloName ||
+      conversation.title
+    ) || id;
+    return { id, name, raw: conversation };
+  }
+
+  function getMessageData(node) {
+    const messages = [];
+    const seenMessages = new Set();
+    let conversation = null;
+    let senderName = '';
+    const addMessage = (candidate) => {
+      if (isMessageLike(candidate) && !seenMessages.has(candidate)) {
+        seenMessages.add(candidate);
+        messages.push(candidate);
+      }
+    };
+    const considerProps = (props) => {
+      if (!props || typeof props !== 'object') return;
+      if (!conversation) {
+        const conv = props.conversation || props.chatConversation || props.conv;
+        if (isConversationLike(conv)) conversation = conv;
+      }
+      if (!senderName && typeof props.senderName === 'string') {
+        senderName = cleanLabel(props.senderName);
+      }
+      if (messages.length) return;
+      const candidates = [props.message, props.msg, props.msgInfo, props.chatItem, props.item, props.data];
+      for (const cand of candidates) {
+        if (isMessageLike(cand)) {
+          addMessage(cand);
+          continue;
+        }
+        if (Array.isArray(cand)) {
+          const limit = Math.min(cand.length, 80);
+          for (let i = 0; i < limit; i++) addMessage(cand[i]);
+        }
+      }
+      if (!messages.length) {
+        const nested = findNestedMessage(props);
+        if (nested) addMessage(nested);
+      }
+    };
+
+    let fiber = getFiber(node);
+    const visitedFibers = new Set();
+    let depth = 0;
+    while (fiber && depth < 28 && !visitedFibers.has(fiber)) {
+      visitedFibers.add(fiber);
+      const propSources = [];
+      try {
+        if (fiber.memoizedProps) propSources.push(fiber.memoizedProps);
+        if (fiber.pendingProps && fiber.pendingProps !== fiber.memoizedProps) propSources.push(fiber.pendingProps);
+        if (fiber.stateNode && typeof fiber.stateNode === 'object') {
+          if (fiber.stateNode.props) propSources.push(fiber.stateNode.props);
+          if (fiber.stateNode.state) propSources.push(fiber.stateNode.state);
+        }
+      } catch (_) {}
+      for (const props of propSources) considerProps(props);
+      if (messages.length && (conversation || depth >= 4)) break;
+      fiber = fiber.return;
+      depth++;
+    }
+    if (!messages.length) {
+      const eventProps = getEventProps(node);
+      if (eventProps) considerProps(eventProps);
+    }
+    if (!messages.length) return null;
+    let conversationId = conversation ? normalizeId(conversation.userId) : '';
+    if (!conversationId) {
+      conversationId = normalizeId(messages[0].conversationId || messages[0].convId);
+    }
+    const conversationName = conversation
+      ? cleanLabel(conversation.displayName || conversation.dName || conversation.name || conversation.zaloName || '')
+      : '';
+    return {
+      messages,
+      conversation,
+      conversationId,
+      conversationName,
+      senderName,
+    };
+  }
+
+  function hashString(input) {
+    let hash = 0x811c9dc5;
+    const str = String(input);
+    for (let i = 0; i < str.length; i++) {
+      hash ^= str.charCodeAt(i);
+      hash = Math.imul(hash, 0x01000193);
+    }
+    return (hash >>> 0).toString(36);
+  }
+
+  function normalizeTs(value) {
+    const num = Number(value);
+    if (!Number.isFinite(num) || num <= 0) return Date.now();
+    if (num < 1e12) return Math.floor(num * 1000);
+    return Math.floor(num);
+  }
+
+  function safeRaw(value, depth, seen, budget) {
+    if (value === null || value === undefined) return value;
+    const kind = typeof value;
+    if (kind === 'string') return value.length > 8000 ? value.slice(0, 8000) : value;
+    if (kind === 'number' || kind === 'boolean') return value;
+    if (kind !== 'object') return undefined;
+    if (depth <= 0 || seen.has(value)) return undefined;
+    if (budget.count >= 120) return undefined;
+    if (typeof Node !== 'undefined' && value instanceof Node) return undefined;
+    seen.add(value);
+    budget.count++;
+    if (Array.isArray(value)) {
+      const out = [];
+      const limit = Math.min(value.length, 12);
+      for (let i = 0; i < limit; i++) {
+        const item = safeRaw(value[i], depth - 1, seen, budget);
+        if (item !== undefined) out.push(item);
+      }
+      return out;
+    }
+    const out = {};
+    let keys = 0;
+    for (const key of Object.keys(value)) {
+      if (keys++ >= 40) break;
+      const child = value[key];
+      if (typeof child === 'function' || typeof child === 'symbol' || typeof child === 'undefined') continue;
+      const cloned = safeRaw(child, depth - 1, seen, budget);
+      if (cloned !== undefined) out[key] = cloned;
+    }
+    return out;
+  }
+
+  function extractMessageText(message, node) {
+    const candidates = [message.message, message.content, message.text, message.caption];
+    for (const value of candidates) {
+      if (typeof value === 'string') {
+        const text = cleanText(value);
+        if (text) return text;
+      } else if (value && typeof value === 'object') {
+        const inner = value.text || value.content || value.msg || value.caption;
+        if (typeof inner === 'string') {
+          const text = cleanText(inner);
+          if (text) return text;
+        }
+      }
+    }
+    let contentNode = null;
+    try { contentNode = node.querySelector('.chat-content'); } catch (_) {}
+    if (!contentNode) contentNode = node;
+    return cleanText(contentNode.innerText || contentNode.textContent || '');
+  }
+
+  function buildMessageRecord(message, info, node, current) {
+    if (!message) return null;
+    const conversation = info.conversation;
+    let conversationId = (conversation && normalizeId(conversation.userId)) ||
+      (current && normalizeId(current.id)) ||
+      normalizeId(info.conversationId);
+    if (!conversationId) return null;
+    const conversationName = info.conversationName ||
+      cleanLabel(current && current.name) ||
+      conversationId;
+
+    const rawId = message.msgId !== undefined && message.msgId !== null && message.msgId !== ''
+      ? message.msgId
+      : (message.globalMsgId !== undefined && message.globalMsgId !== null && message.globalMsgId !== ''
+        ? message.globalMsgId
+        : message.cliMsgId);
+    const msgId = cleanIdValue(rawId);
+    const tsRaw = message.sendDttm !== undefined
+      ? message.sendDttm
+      : (message.ts !== undefined ? message.ts : (message.timestamp !== undefined ? message.timestamp : message.sendTime));
+    const ts = normalizeTs(tsRaw);
+
+    const isMe = Boolean(node.classList && typeof node.classList.contains === 'function' && node.classList.contains('me')) ||
+      message.fromUid === '0' || message.fromUid === 0 || message.fromSelf === true || message.isSelf === true;
+    const hasFrom = message.fromUid !== undefined || message.uidFrom !== undefined || message.senderId !== undefined;
+    const direction = isMe ? 'out' : (hasFrom ? 'in' : 'unknown');
+    const senderId = cleanIdValue(
+      message.fromUid !== undefined ? message.fromUid :
+        (message.uidFrom !== undefined ? message.uidFrom : message.senderId)
+    );
+    const senderName = cleanLabel(message.dName || message.senderName || message.fromName || (info && info.senderName) || '');
+    const typeRaw = message.msgType !== undefined ? message.msgType : message.type;
+    const type = typeRaw !== undefined && typeRaw !== null && typeRaw !== ''
+      ? cleanLabel(typeRaw).slice(0, 64)
+      : 'text';
+    const text = extractMessageText(message, node);
+    const raw = safeRaw(message, 2, new Set(), { count: 0 });
+
+    const record = {
+      conversationId,
+      conversationName,
+      msgId: msgId || undefined,
+      ts,
+      direction,
+      senderId: senderId || undefined,
+      senderName: senderName || undefined,
+      type: type || 'text',
+      text,
+    };
+    if (raw && typeof raw === 'object') record.raw = raw;
+    return record;
+  }
+
+  function getCurrentConversationFromDom() {
+    let activeNodes = [];
+    try { activeNodes = document.querySelectorAll(CONV_ACTIVE_SELECTOR); } catch (_) {}
+    for (const node of activeNodes) {
+      if (isExcludedNode(node)) continue;
+      const info = getConversationData(node);
+      if (info && info.id) {
+        let name = info.name;
+        if (name === info.id) {
+          try {
+            const nameNode = node.querySelector('.conv-item-title__name');
+            const domName = cleanLabel(nameNode && nameNode.textContent);
+            if (domName) name = domName;
+          } catch (_) {}
+        }
+        return { id: info.id, name: name || info.id };
+      }
+    }
+
+    let chatNodes = [];
+    try { chatNodes = document.querySelectorAll(CHAT_ITEM_SELECTOR); } catch (_) {}
+    const limit = Math.min(chatNodes.length, 8);
+    for (let i = 0; i < limit; i++) {
+      const data = getMessageData(chatNodes[i]);
+      if (!data || !data.conversation) continue;
+      const id = normalizeId(data.conversation.userId);
+      if (!id) continue;
+      const name = data.conversationName || id;
+      return { id, name };
+    }
+    return null;
   }
 
   function reportDetected(id, name) {
@@ -266,28 +480,24 @@
   }
 
   function scanKnownConversations() {
-    const found = new Map();
     let nodes = [];
     try { nodes = document.querySelectorAll(CONV_SELECTOR); } catch (_) {}
-    let count = 0;
-    for (const el of nodes) {
-      if (count++ > 600 || isExcludedNode(el) || !isVisible(el)) continue;
-      const id = readIdFromAttrs(el);
-      if (!id) continue;
-      if (!found.has(id)) found.set(id, findNameForElement(el) || id);
+    const limit = Math.min(nodes.length, 400);
+    for (let i = 0; i < limit; i++) {
+      const node = nodes[i];
+      if (!node || isExcludedNode(node)) continue;
+      const info = getConversationData(node);
+      if (!info) continue;
+      let name = info.name;
+      if (name === info.id) {
+        try {
+          const nameNode = node.querySelector('.conv-item-title__name');
+          const domName = cleanLabel(nameNode && nameNode.textContent);
+          if (domName) name = domName;
+        } catch (_) {}
+      }
+      reportDetected(info.id, name);
     }
-    let dataNodes = [];
-    try {
-      dataNodes = document.querySelectorAll('[data-id][class*="conv"],[data-id][class*="chat"],[data-id][class*="thread"],[data-id][class*="contact"],[data-id][class*="friend"]');
-    } catch (_) {}
-    count = 0;
-    for (const el of dataNodes) {
-      if (count++ > 400 || isExcludedNode(el) || !isVisible(el) || !hasListHint(el)) continue;
-      const id = readDataId(el);
-      if (!id) continue;
-      if (!found.has(id)) found.set(id, findNameForElement(el) || id);
-    }
-    for (const [id, name] of found) reportDetected(id, name);
   }
 
   function refreshSelection(force) {
@@ -309,7 +519,7 @@
   }
 
   function reportCurrent() {
-    const current = findCurrentConversation();
+    const current = getCurrentConversationFromDom();
     if (!current) return null;
     const now = Date.now();
     const changed = !lastCurrent || lastCurrent.id !== current.id || (current.name && lastCurrent.name !== current.name);
@@ -319,39 +529,6 @@
       reportDetected(current.id, current.name);
     }
     return current;
-  }
-
-  function hashString(input) {
-    let hash = 0x811c9dc5;
-    const str = String(input);
-    for (let i = 0; i < str.length; i++) {
-      hash ^= str.charCodeAt(i);
-      hash = Math.imul(hash, 0x01000193);
-    }
-    return (hash >>> 0).toString(36);
-  }
-
-  function normalizeTs(value) {
-    const num = Number(value);
-    if (!Number.isFinite(num) || num <= 0) return Date.now();
-    if (num < 1e12) return Math.floor(num * 1000);
-    return Math.floor(num);
-  }
-
-  function cleanIdValue(value) {
-    return String(value || '').trim().slice(0, 128);
-  }
-
-  function directionFromElement(node) {
-    let el = node;
-    for (let depth = 0; el && depth < 4; depth++, el = el.parentElement) {
-      if (el.getAttribute && el.getAttribute('data-is-self') === 'true') return 'out';
-      if (el.getAttribute && el.getAttribute('data-is-self') === 'false') return 'in';
-      const hint = classAndId(el);
-      if (/(^|[\s_-])(me|self|out|outgoing|sent|right)([\s_-]|$)/i.test(hint)) return 'out';
-      if (/(^|[\s_-])(in|incoming|received|recv|other|left)([\s_-]|$)/i.test(hint)) return 'in';
-    }
-    return 'unknown';
   }
 
   function rememberKey(set, key) {
@@ -371,82 +548,41 @@
     } catch (_) {}
   }
 
-  function scanDomMessages(conversation) {
-    if (!conversation || !conversation.id || !selectedIds.has(conversation.id)) return;
-    const nodes = [];
-    const seenNodes = new Set();
-    for (const selector of MESSAGE_SELECTORS) {
-      let list = [];
-      try { list = document.querySelectorAll(selector); } catch (_) { continue; }
-      let count = 0;
-      for (const node of list) {
-        if (count++ > 100 || seenNodes.has(node) || isExcludedNode(node) || isInSidebar(node)) continue;
-        if (!isVisible(node)) continue;
-        seenNodes.add(node);
-        nodes.push(node);
+  function scanDomMessages(current) {
+    let nodes = [];
+    try { nodes = document.querySelectorAll(CHAT_ITEM_SELECTOR); } catch (_) {}
+    const limit = Math.min(nodes.length, 300);
+    for (let i = 0; i < limit; i++) {
+      const node = nodes[i];
+      if (!node || isExcludedNode(node)) continue;
+      const info = getMessageData(node);
+      if (!info || !info.messages || !info.messages.length) continue;
+      for (const message of info.messages) {
+        const record = buildMessageRecord(message, info, node, current);
+        if (!record) continue;
+        if (!selectedIds.has(record.conversationId)) continue;
+        const signature = `${record.msgId || ''}|${record.ts}|${record.direction}|${String(record.text || '').slice(0, 200)}`;
+        let seenSignatures = domNodeLastSignature.get(node);
+        if (!seenSignatures) {
+          seenSignatures = new Set();
+          domNodeLastSignature.set(node, seenSignatures);
+        }
+        if (seenSignatures.has(signature)) continue;
+        seenSignatures.add(signature);
+        if (seenSignatures.size > 80) {
+          const first = seenSignatures.values().next().value;
+          seenSignatures.delete(first);
+        }
+        const key = record.msgId
+          ? `${record.conversationId}:${record.msgId}`
+          : `dom:${record.conversationId}:${hashString(signature)}`;
+        if (!rememberKey(sentKeys, key)) continue;
+        sendIngest(record);
       }
-    }
-
-    for (const node of nodes) {
-      const hasMsgAttr = node.hasAttribute('data-msgid') || node.hasAttribute('data-msg-id') || node.hasAttribute('data-message-id');
-      if (!hasMsgAttr) {
-        let nested = null;
-        try { nested = node.querySelector('[data-msgid],[data-msg-id],[data-message-id]'); } catch (_) {}
-        if (nested) continue;
-      }
-      const text = cleanText(node.innerText || node.textContent || '');
-      if (!text) continue;
-      if (domNodeLastText.get(node) === text) continue;
-
-      let msgId = cleanIdValue(
-        node.getAttribute('data-msgid') ||
-        node.getAttribute('data-msg-id') ||
-        node.getAttribute('data-message-id') ||
-        ''
-      );
-      if (!msgId && /msg|message/i.test(classAndId(node))) {
-        msgId = cleanIdValue(node.getAttribute('data-id') || '');
-      }
-      if (!msgId) {
-        const htmlId = String(node.id || '');
-        if (/^(?:msg|message)[_-]?[A-Za-z0-9]+/i.test(htmlId)) msgId = htmlId.slice(0, 128);
-      }
-
-      const senderId = cleanIdValue(
-        node.getAttribute('data-uid') ||
-        node.getAttribute('data-sender-id') ||
-        node.getAttribute('data-from') ||
-        ''
-      );
-      const senderName = cleanLabel(
-        node.getAttribute('data-sender-name') ||
-        node.getAttribute('data-name') ||
-        ''
-      );
-      const direction = directionFromElement(node);
-      const tsAttr = node.getAttribute('data-ts') || node.getAttribute('data-timestamp') || node.getAttribute('data-time');
-      const ts = tsAttr ? normalizeTs(tsAttr) : Date.now();
-      const dedupeKey = msgId
-        ? `id:${conversation.id}:${msgId}`
-        : `dom:${conversation.id}:${hashString(`${direction}|${senderId}|${text}`)}`;
-      domNodeLastText.set(node, text);
-      if (!rememberKey(sentKeys, dedupeKey)) continue;
-
-      sendIngest({
-        conversationId: conversation.id,
-        conversationName: conversation.name || conversation.id,
-        msgId: msgId || undefined,
-        ts,
-        direction,
-        senderId: senderId || undefined,
-        senderName: senderName || undefined,
-        type: 'text',
-        text,
-      });
     }
   }
 
-  function field(obj, keys) {
+  function normalizeField(obj, keys) {
     for (const key of keys) {
       if (obj[key] !== undefined && obj[key] !== null && obj[key] !== '') return obj[key];
     }
@@ -454,43 +590,41 @@
   }
 
   function extractNetworkMessage(obj) {
-    const convRaw = field(obj, [
+    if (!obj || typeof obj !== 'object') return null;
+    const conversationId = normalizeId(normalizeField(obj, [
       'conversationId', 'conversation_id', 'convId', 'conv_id',
       'threadId', 'thread_id', 'groupId', 'group_id',
-      'chatId', 'chat_id', 'cid', 'toid', 'toId', 'to_id', 'uidTo', 'uid_to', 'idTo', 'id_to',
-    ]);
-    const conversationId = normalizeId(convRaw);
+      'chatId', 'chat_id', 'cid', 'toid', 'toId', 'to_id', 'toUid', 'uidTo', 'uid_to', 'idTo', 'id_to',
+    ]));
     if (!conversationId) return null;
-
-    const textRaw = field(obj, ['content', 'message', 'text', 'msg', 'caption']);
+    const textRaw = normalizeField(obj, ['message', 'content', 'text', 'msg', 'caption']);
     if (typeof textRaw !== 'string') return null;
     const text = cleanText(textRaw);
     if (!text) return null;
-
-    const msgIdRaw = field(obj, ['msgId', 'msg_id', 'msgid', 'messageId', 'message_id', 'clientMsgId', 'client_msg_id', 'cliMsgId', 'cli_msg_id']);
-    const tsRaw = field(obj, ['ts', 'timestamp', 'time', 'sendTime', 'send_time', 'clientTs', 'client_ts', 'createdAt', 'created_at']);
-    const senderRaw = field(obj, ['uidFrom', 'uid_from', 'fromId', 'from_id', 'senderId', 'sender_id', 'fromUid', 'from_uid']);
-    if (!msgIdRaw && !(tsRaw && senderRaw)) return null;
-
-    const senderNameRaw = field(obj, ['senderName', 'sender_name', 'fromName', 'from_name', 'dName', 'd_name']);
-    const explicitDir = field(obj, ['direction', 'dir']);
+    const msgIdRaw = normalizeField(obj, ['msgId', 'msg_id', 'msgid', 'globalMsgId', 'messageId', 'message_id', 'clientMsgId', 'cliMsgId']);
+    const tsRaw = normalizeField(obj, ['sendDttm', 'send_dttm', 'ts', 'timestamp', 'time', 'sendTime', 'send_time']);
+    const fromRaw = normalizeField(obj, ['fromUid', 'from_uid', 'uidFrom', 'uid_from', 'fromId', 'from_id', 'senderId', 'sender_id']);
+    if (!msgIdRaw && !(tsRaw && fromRaw)) return null;
+    const explicitDir = normalizeField(obj, ['direction', 'dir']);
     let direction = 'unknown';
-    if (/^(out|sent|self|me)$/i.test(String(explicitDir))) direction = 'out';
+    if (fromRaw === '0' || fromRaw === 0 || obj.fromSelf === true || obj.isSelf === true) direction = 'out';
+    else if (/^(out|sent|self|me)$/i.test(String(explicitDir))) direction = 'out';
     else if (/^(in|received|recv)$/i.test(String(explicitDir))) direction = 'in';
-    else if (typeof obj.isSelf === 'boolean') direction = obj.isSelf ? 'out' : 'in';
-    else if (typeof obj.fromSelf === 'boolean') direction = obj.fromSelf ? 'out' : 'in';
-    const typeRaw = field(obj, ['type', 'msgType', 'msg_type']);
-
-    return {
+    else if (fromRaw !== '') direction = 'in';
+    const typeRaw = normalizeField(obj, ['msgType', 'msg_type', 'type']);
+    const record = {
       conversationId,
       msgId: msgIdRaw ? cleanIdValue(msgIdRaw) : undefined,
       ts: normalizeTs(tsRaw),
       direction,
-      senderId: senderRaw ? cleanIdValue(senderRaw) : undefined,
-      senderName: senderNameRaw ? cleanLabel(senderNameRaw) : undefined,
+      senderId: fromRaw ? cleanIdValue(fromRaw) : undefined,
+      senderName: cleanLabel(normalizeField(obj, ['dName', 'senderName', 'sender_name', 'fromName', 'from_name'])) || undefined,
       type: typeRaw !== '' ? cleanLabel(typeRaw).slice(0, 64) || 'text' : 'text',
       text,
     };
+    const raw = safeRaw(obj, 2, new Set(), { count: 0 });
+    if (raw && typeof raw === 'object') record.raw = raw;
+    return record;
   }
 
   function handleNetworkMessage(message) {
@@ -505,25 +639,25 @@
     if (!data || typeof data !== 'object') return;
     const stack = [{ value: data, depth: 0 }];
     let visited = 0;
-    while (stack.length && visited < 4000) {
+    while (stack.length && visited < 3000) {
       const item = stack.pop();
       const value = item.value;
       if (!value || typeof value !== 'object') continue;
       visited++;
       if (Array.isArray(value)) {
-        if (item.depth < 8) {
+        if (item.depth < 7) {
           for (const child of value) {
             if (child && typeof child === 'object') stack.push({ value: child, depth: item.depth + 1 });
           }
         }
         continue;
       }
-      if (item.depth < 8) {
+      if (item.depth < 7) {
         const message = extractNetworkMessage(value);
         if (message) handleNetworkMessage(message);
         for (const key of Object.keys(value)) {
           const child = value[key];
-          if (child && typeof child === 'object' && item.depth < 8) {
+          if (child && typeof child === 'object' && item.depth < 7) {
             stack.push({ value: child, depth: item.depth + 1 });
           }
         }
@@ -658,16 +792,18 @@
     } catch (_) {}
   }
 
+  function scan() {
+    refreshSelection(false);
+    scanKnownConversations();
+    const current = reportCurrent();
+    scanDomMessages(current);
+  }
+
   function onDomMutation() {
     if (window.__zaluxAgentScanRaf) return;
     window.__zaluxAgentScanRaf = requestAnimationFrame(() => {
       window.__zaluxAgentScanRaf = 0;
-      try {
-        refreshSelection(false);
-        scanKnownConversations();
-        const current = reportCurrent();
-        if (current) scanDomMessages(current);
-      } catch (_) {}
+      try { scan(); } catch (_) {}
     });
   }
 
@@ -684,12 +820,7 @@
   } catch (_) {}
 
   setInterval(() => {
-    try {
-      refreshSelection(false);
-      scanKnownConversations();
-      const current = reportCurrent();
-      if (current) scanDomMessages(current);
-    } catch (_) {}
+    try { scan(); } catch (_) {}
   }, 1500);
 
   window.__zaluxAgentObserver = {
@@ -699,9 +830,7 @@
     },
     refreshSelection: () => refreshSelection(true),
     scan: () => {
-      scanKnownConversations();
-      const current = reportCurrent();
-      if (current) scanDomMessages(current);
+      try { scan(); } catch (_) {}
     },
   };
 })();
