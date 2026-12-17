@@ -9,6 +9,7 @@
 
   const setup = window.zaSetup;
   const privacy = window.zaPrivacy;
+  const agent = window.zaAgent;
   if (!setup) return;
 
   try {
@@ -195,7 +196,7 @@
       .za-tabs {
         position: relative;
         display: grid;
-        grid-template-columns: repeat(3, minmax(0, 1fr));
+        grid-template-columns: repeat(4, minmax(0, 1fr));
         padding: 3px;
         border-radius: 11px;
         background: #0f161f;
@@ -206,7 +207,7 @@
         top: 3px;
         bottom: 3px;
         left: 3px;
-        width: calc((100% - 6px) / 3);
+        width: calc((100% - 6px) / 4);
         border-radius: 8px;
         background: linear-gradient(180deg, #273649 0%, #1f2c3c 100%);
         box-shadow: 0 2px 8px rgba(0, 0, 0, .35), inset 0 1px 0 rgba(255, 255, 255, .1);
@@ -221,15 +222,16 @@
         display: flex;
         align-items: center;
         justify-content: center;
-        gap: 6px;
-        padding: 0 10px;
+        gap: 4px;
+        padding: 0 5px;
         border: 0;
         border-radius: 8px;
         background: transparent;
         color: var(--za-muted);
         font: inherit;
-        font-size: 12.5px;
+        font-size: 12px;
         font-weight: 500;
+        white-space: nowrap;
         cursor: pointer;
         transition: color 150ms var(--za-ease);
       }
@@ -781,6 +783,132 @@
       .za-qr-add-btn:active:not(:disabled) { transform: scale(.97); }
       .za-qr-add-btn:disabled { opacity: .45; cursor: not-allowed; }
 
+      .za-switch.za-switch-sm {
+        width: 34px;
+        height: 19px;
+      }
+      .za-switch.za-switch-sm .track:after {
+        width: 13px;
+        height: 13px;
+      }
+      .za-switch.za-switch-sm input:checked + .track:after {
+        transform: translateX(15px);
+      }
+      .za-agent-bar {
+        flex: 0 0 auto;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 0 2px;
+      }
+      .za-agent-summary {
+        flex: 1;
+        min-width: 0;
+        font-size: 11.5px;
+        color: var(--za-muted);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .za-agent-btn {
+        height: 30px;
+        flex: 0 0 auto;
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 0 10px;
+        border-radius: 8px;
+        border: 1px solid rgba(11, 124, 255, .38);
+        background: var(--za-accent-soft);
+        color: #8cc4ff;
+        font: inherit;
+        font-size: 11.5px;
+        font-weight: 600;
+        cursor: pointer;
+        white-space: nowrap;
+        transition: background 130ms var(--za-ease), color 130ms var(--za-ease), transform 90ms var(--za-ease);
+      }
+      .za-agent-btn:hover {
+        background: rgba(11, 124, 255, .28);
+        color: #c7e2ff;
+      }
+      .za-agent-btn:active { transform: scale(.97); }
+      .za-agent-list {
+        flex: 1 1 auto;
+        min-height: 0;
+        overflow-y: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        margin-top: -6px;
+        margin-bottom: -4px;
+        padding: 10px 2px 10px 0;
+        mask-image: linear-gradient(
+          180deg,
+          rgba(0, 0, 0, .08) 0px,
+          #000 10px,
+          #000 calc(100% - 10px),
+          rgba(0, 0, 0, .08) 100%
+        );
+        -webkit-mask-image: linear-gradient(
+          180deg,
+          rgba(0, 0, 0, .08) 0px,
+          #000 10px,
+          #000 calc(100% - 10px),
+          rgba(0, 0, 0, .08) 100%
+        );
+      }
+      .za-agent-list::-webkit-scrollbar {
+        width: 5px;
+      }
+      .za-agent-list::-webkit-scrollbar-thumb {
+        background: rgba(255, 255, 255, .15);
+        border-radius: 999px;
+      }
+      .za-agent-row {
+        flex: 0 0 auto;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 8px 10px;
+        border-radius: 10px;
+        background: var(--za-surface);
+        border: 1px solid var(--za-border);
+        transition: border-color 140ms var(--za-ease), background 140ms var(--za-ease);
+      }
+      .za-agent-row.is-saved {
+        border-color: rgba(11, 124, 255, .36);
+        background: linear-gradient(90deg, rgba(11, 124, 255, .12) 0%, rgba(30, 42, 58, .95) 100%);
+      }
+      .za-agent-meta {
+        flex: 1;
+        min-width: 0;
+      }
+      .za-agent-name {
+        font-size: 12.5px;
+        font-weight: 600;
+        color: var(--za-text);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .za-agent-sub {
+        margin-top: 1px;
+        font-size: 10.5px;
+        color: var(--za-muted);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .za-agent-empty {
+        padding: 16px 10px;
+        text-align: center;
+        color: var(--za-muted);
+        font-size: 11.5px;
+        line-height: 1.55;
+      }
+
       .za-toast {
         position: fixed;
         left: 50%;
@@ -860,6 +988,13 @@
     quickReply: readLocalQuickReply() || { enabled: true, items: [...DEFAULT_QUICK_REPLIES] },
     defaultQuickReplies: [...DEFAULT_QUICK_REPLIES],
     base: '',
+  };
+  let agentState = {
+    enabled: true,
+    conversations: [],
+    known: [],
+    totalMessages: 0,
+    totalSavedConversations: 0,
   };
   const selected = { ringtone: '', noti: '' };
   let activeSoundKind = 'ringtone';
@@ -1182,6 +1317,167 @@
     if (addBtn) addBtn.disabled = full;
   }
 
+  function normalizeAgentState(snapshot) {
+    if (!snapshot || typeof snapshot !== 'object') {
+      return { enabled: true, conversations: [], known: [], totalMessages: 0, totalSavedConversations: 0 };
+    }
+    const conversations = Array.isArray(snapshot.conversations) ? snapshot.conversations : [];
+    return {
+      enabled: snapshot.enabled !== false,
+      conversations,
+      known: Array.isArray(snapshot.known) ? snapshot.known : [],
+      totalMessages: Number(snapshot.totalMessages) || 0,
+      totalSavedConversations: Number(snapshot.totalSavedConversations) || conversations.length,
+    };
+  }
+
+  function parseConversationInput(raw) {
+    let text = String(raw || '').trim();
+    if (!text) return '';
+    if (/https?:\/\//i.test(text) || /[?&#]/.test(text) || text.indexOf('/') >= 0) {
+      const byQuery = text.match(/[?&#](?:conv[_-]?id|conversation[_-]?id|thread[_-]?id|chat[_-]?id|cid)=([^&#\s]+)/i);
+      const byPath = text.match(/\/(?:conversation|conversations|chat|chats|thread|threads|messages?|c)\/([A-Za-z0-9_.:@-]{1,128})/i);
+      const match = byQuery || byPath;
+      if (match) {
+        try { text = decodeURIComponent(match[1]).trim(); } catch (_) { text = match[1].trim(); }
+      }
+    }
+    if (!/^[A-Za-z0-9_.:@-]{1,128}$/.test(text)) return '';
+    if (/^(div_|tab_|btn_|icon_|za-setup)/i.test(text)) return '';
+    return text;
+  }
+
+  function renderAgentPanel() {
+    if (!overlay) return;
+    const toggle = overlay.querySelector('[data-agent-enable]');
+    if (toggle) toggle.checked = !!agentState.enabled;
+
+    const summary = overlay.querySelector('[data-agent-summary]');
+    if (summary) {
+      if (!agent) summary.textContent = 'Không khả dụng';
+      else if (!agentState.enabled) summary.textContent = 'Đang tắt — không lưu tin nhắn nào';
+      else if (!agentState.totalSavedConversations) summary.textContent = 'Chưa chọn hội thoại nào — sẽ không lưu';
+      else summary.textContent = `Đang lưu ${agentState.totalSavedConversations} hội thoại • ${agentState.totalMessages} tin nhắn`;
+    }
+
+    const listEl = overlay.querySelector('[data-agent-list]');
+    if (!listEl) return;
+    listEl.innerHTML = '';
+
+    if (!agent) {
+      listEl.appendChild(el('<div class="za-agent-empty">Tính năng lưu hội thoại không khả dụng trong phiên bản này.</div>'));
+      return;
+    }
+
+    const rowsMap = new Map();
+    for (const item of agentState.conversations) {
+      if (!item || !item.id) continue;
+      const id = String(item.id);
+      rowsMap.set(id, {
+        id,
+        name: item.name || id,
+        saved: true,
+        count: Number(item.count) || 0,
+      });
+    }
+    for (const item of agentState.known) {
+      if (!item || !item.id) continue;
+      const id = String(item.id);
+      const count = Number(item.count) || 0;
+      const existing = rowsMap.get(id);
+      if (existing) {
+        existing.name = existing.name || item.name || id;
+        existing.count = Math.max(existing.count, count);
+        existing.saved = existing.saved || Boolean(item.saved);
+      } else {
+        rowsMap.set(id, {
+          id,
+          name: item.name || id,
+          saved: Boolean(item.saved),
+          count,
+        });
+      }
+    }
+
+    const rows = Array.from(rowsMap.values()).sort((a, b) => {
+      if (a.saved !== b.saved) return a.saved ? -1 : 1;
+      return String(a.name).localeCompare(String(b.name));
+    });
+
+    if (!rows.length) {
+      listEl.appendChild(el('<div class="za-agent-empty">Chưa phát hiện hội thoại nào. Mở một cuộc trò chuyện trong Zalo, rồi bấm “Hội thoại đang mở” hoặc nhập ID hội thoại bên dưới.</div>'));
+      return;
+    }
+
+    for (const row of rows) {
+      const node = el(`<div class="za-agent-row${row.saved ? ' is-saved' : ''}">
+        <label class="za-switch za-switch-sm"><input type="checkbox"${row.saved ? ' checked' : ''}><span class="track"></span></label>
+        <div class="za-agent-meta">
+          <div class="za-agent-name"></div>
+          <div class="za-agent-sub"></div>
+        </div>
+      </div>`);
+      node.querySelector('.za-agent-name').textContent = row.name || row.id;
+      const parts = [row.id];
+      if (row.count > 0) parts.push(`${row.count} tin`);
+      parts.push(row.saved ? 'đang lưu' : 'chưa lưu');
+      node.querySelector('.za-agent-sub').textContent = parts.join(' • ');
+      const input = node.querySelector('input');
+      input.addEventListener('change', () => {
+        const label = row.name || row.id;
+        if (input.checked) {
+          void saveConversation({ id: row.id, name: row.name, save: true }, `Đang lưu hội thoại “${label}”`);
+        } else {
+          void saveConversation({ id: row.id, name: row.name, save: false }, `Đã ngừng lưu hội thoại “${label}”`);
+        }
+      });
+      listEl.appendChild(node);
+    }
+  }
+
+  async function refreshAgentState() {
+    if (!agent || typeof agent.get !== 'function') {
+      renderAgentPanel();
+      return;
+    }
+    try {
+      agentState = normalizeAgentState(await agent.get());
+    } catch (_) {}
+    renderAgentPanel();
+  }
+
+  async function saveConversation(payload, message) {
+    if (!agent || typeof agent.setConversation !== 'function') return;
+    try {
+      agentState = normalizeAgentState(await agent.setConversation(payload));
+      renderAgentPanel();
+      const observer = window.__zaluxAgentObserver;
+      if (observer && typeof observer.refreshSelection === 'function') observer.refreshSelection();
+      if (message) toast(message);
+    } catch (err) {
+      const detail = err && err.message
+        ? String(err.message).replace(/^Error invoking remote method ['"][^'"]+['"]:\s*(?:Error:\s*)?/, '')
+        : 'Lỗi không xác định';
+      toast('Lỗi: ' + detail);
+      void refreshAgentState();
+    }
+  }
+
+  function addCurrentConversation() {
+    const observer = window.__zaluxAgentObserver;
+    const current = observer && typeof observer.getCurrentConversation === 'function'
+      ? observer.getCurrentConversation()
+      : null;
+    if (!current || !current.id) {
+      toast('Không nhận diện được hội thoại đang mở — hãy mở chat rồi thử lại hoặc nhập ID');
+      return;
+    }
+    void saveConversation(
+      { id: current.id, name: current.name, save: true },
+      `Đang lưu hội thoại “${current.name || current.id}”`
+    );
+  }
+
   function build() {
     overlay = el(`<div id="za-setup-overlay" hidden>
       <div id="za-setup-modal" role="dialog" aria-modal="true" aria-label="Zalux">
@@ -1202,6 +1498,7 @@
             <button type="button" class="za-tab active" role="tab" aria-selected="true" data-tab="privacy" data-idx="0">Riêng tư</button>
             <button type="button" class="za-tab" role="tab" aria-selected="false" data-tab="sound" data-idx="1">Âm thanh</button>
             <button type="button" class="za-tab" role="tab" aria-selected="false" data-tab="quickreply" data-idx="2">Phản hồi nhanh</button>
+            <button type="button" class="za-tab" role="tab" aria-selected="false" data-tab="agent" data-idx="3">Hội thoại</button>
           </div>
         </div>
 
@@ -1288,6 +1585,31 @@
               <button type="button" class="za-qr-add-btn" data-qr-add-btn>Thêm</button>
             </div>
           </div>
+
+          <div class="za-panel" data-panel="agent" role="tabpanel">
+            <div class="za-row-card za-row-compact">
+              <div class="za-row-ico">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M8 9h8M8 13h5"/></svg>
+              </div>
+              <div class="za-row-text">
+                <div class="za-row-title">Lưu tin nhắn hội thoại</div>
+                <div class="za-row-sub">Chỉ ghi lại các hội thoại bạn chọn; mặc định không lưu</div>
+              </div>
+              <label class="za-switch"><input type="checkbox" data-agent-enable checked><span class="track"></span></label>
+            </div>
+
+            <div class="za-agent-bar">
+              <span class="za-agent-summary" data-agent-summary>Chưa chọn hội thoại nào — sẽ không lưu</span>
+              <button type="button" class="za-agent-btn" data-agent-add-current>+ Hội thoại đang mở</button>
+            </div>
+
+            <div class="za-agent-list" data-agent-list></div>
+
+            <div class="za-qr-add">
+              <input type="text" class="za-qr-add-input" data-agent-input maxlength="512" placeholder="Nhập ID hội thoại hoặc dán liên kết chat..." />
+              <button type="button" class="za-qr-add-btn" data-agent-add-btn>Chọn lưu</button>
+            </div>
+          </div>
         </div>
       </div>
     </div>`);
@@ -1308,6 +1630,7 @@
         overlay.querySelectorAll('[data-panel]').forEach((p) => {
           p.classList.toggle('is-active', p.dataset.panel === b.dataset.tab);
         });
+        if (b.dataset.tab === 'agent') void refreshAgentState();
       };
     });
 
@@ -1361,6 +1684,55 @@
       });
     }
 
+    const agentEnable = overlay.querySelector('[data-agent-enable]');
+    if (agentEnable) {
+      agentEnable.addEventListener('change', async () => {
+        if (!agent || typeof agent.setEnabled !== 'function') return;
+        try {
+          agentState = normalizeAgentState(await agent.setEnabled(agentEnable.checked));
+          renderAgentPanel();
+          toast(agentEnable.checked ? 'Đã bật cơ chế lưu hội thoại' : 'Đã tắt lưu tin nhắn');
+        } catch (err) {
+          toast('Lỗi: ' + (err?.message || err));
+          void refreshAgentState();
+        }
+      });
+    }
+
+    const agentAddCurrent = overlay.querySelector('[data-agent-add-current]');
+    if (agentAddCurrent) agentAddCurrent.addEventListener('click', addCurrentConversation);
+
+    const agentInput = overlay.querySelector('[data-agent-input]');
+    const agentAddBtn = overlay.querySelector('[data-agent-add-btn]');
+    const handleAddAgentConversation = () => {
+      if (!agentInput) return;
+      const raw = agentInput.value.trim();
+      if (!raw) return;
+      const id = parseConversationInput(raw);
+      if (!id) {
+        toast('ID hội thoại không hợp lệ');
+        return;
+      }
+      agentInput.value = '';
+      let name = id;
+      for (const item of agentState.known || []) {
+        if (item && String(item.id) === id && item.name) {
+          name = item.name;
+          break;
+        }
+      }
+      void saveConversation({ id, name, save: true }, `Đang lưu hội thoại “${name}”`);
+    };
+    if (agentAddBtn) agentAddBtn.addEventListener('click', handleAddAgentConversation);
+    if (agentInput) {
+      agentInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          handleAddAgentConversation();
+        }
+      });
+    }
+
     document.body.appendChild(overlay);
   }
 
@@ -1369,6 +1741,7 @@
     overlay.hidden = false;
     requestAnimationFrame(() => overlay.classList.add('za-open'));
     if (tabEl) tabEl.classList.add('selected');
+    void refreshAgentState();
     privacy?.get?.().then((cfg) => {
       overlay.querySelectorAll('input[data-p]').forEach((node) => {
         node.checked = !!cfg?.[node.dataset.p];

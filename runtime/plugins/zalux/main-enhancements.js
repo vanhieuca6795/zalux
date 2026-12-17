@@ -1049,6 +1049,11 @@ function init() {
   } catch (_) {}
 
   setupPrivacy();
+  try {
+    require('./za-agent').init();
+  } catch (err) {
+    console.error('[Zalux] Agent store init failed:', err);
+  }
   setupSoundService();
   setupWindowEnhancements(origSetBadgeCount);
   if (process.env.ZALUX_DEV === '1') {

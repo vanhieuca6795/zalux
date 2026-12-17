@@ -47,6 +47,14 @@
     set: (patch) => ipcRenderer.invoke('za-privacy:set', patch),
   };
 
+  const agentApi = {
+    get: () => ipcRenderer.invoke('za-agent:get'),
+    setEnabled: (enabled) => ipcRenderer.invoke('za-agent:set-enabled', enabled),
+    setConversation: (conversation) => ipcRenderer.invoke('za-agent:set-conversation', conversation),
+    detect: (conversation) => ipcRenderer.send('za-agent:detect', conversation),
+    ingest: (message) => ipcRenderer.send('za-agent:ingest', message),
+  };
+
   try {
     contextBridge.exposeInMainWorld('zaSetup', setupApi);
   } catch (_) {
@@ -57,6 +65,12 @@
     contextBridge.exposeInMainWorld('zaPrivacy', privacyApi);
   } catch (_) {
     window.zaPrivacy = privacyApi;
+  }
+
+  try {
+    contextBridge.exposeInMainWorld('zaAgent', agentApi);
+  } catch (_) {
+    window.zaAgent = agentApi;
   }
 
   if (process.env.ZALUX_DEV === '1') {
@@ -80,12 +94,11 @@
     } catch (_) {}
   });
 
-  function mountSetupUi() {
+  function injectMainWorldScript(fileName) {
     try {
-      if (!location.pathname.endsWith('/pc-dist/index.html')) return;
-      const uiPath = path.join(__dirname, 'za-setup-ui.js');
-      if (!fs.existsSync(uiPath)) return;
-      const code = fs.readFileSync(uiPath, 'utf8');
+      const scriptPath = path.join(__dirname, fileName);
+      if (!fs.existsSync(scriptPath)) return;
+      const code = fs.readFileSync(scriptPath, 'utf8');
       if (webFrame && typeof webFrame.executeJavaScript === 'function') {
         webFrame.executeJavaScript(code).catch(() => {});
       } else {
@@ -94,6 +107,14 @@
         (document.head || document.documentElement).appendChild(s);
         s.remove();
       }
+    } catch (_) {}
+  }
+
+  function mountSetupUi() {
+    try {
+      if (!location.pathname.endsWith('/pc-dist/index.html')) return;
+      injectMainWorldScript('za-agent-observer.js');
+      injectMainWorldScript('za-setup-ui.js');
     } catch (_) {}
   }
 
