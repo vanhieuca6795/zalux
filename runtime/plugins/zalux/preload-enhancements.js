@@ -114,6 +114,7 @@
     try {
       if (!location.pathname.endsWith('/pc-dist/index.html')) return;
       injectMainWorldScript('za-agent-observer.js');
+      injectMainWorldScript('za-agent-ui.js');
       injectMainWorldScript('za-setup-ui.js');
     } catch (_) {}
   }

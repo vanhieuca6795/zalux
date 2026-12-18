@@ -75,7 +75,7 @@
      - **Riêng tư**: Toàn quyền kiểm soát trạng thái **“Đang soạn tin”**, **“Đã nhận”** và **“Đã xem”** (chặn tín hiệu ngay trên máy bạn trước khi gửi đi).
      - **Âm thanh**: Kho **12 nhạc chuông cuộc gọi** và **14 âm báo tin nhắn** tinh gọn; nghe thử trực tiếp với hiệu ứng sóng nhạc sống động và đổi âm báo chỉ với một cú nhấp.
      - **Phản hồi nhanh**: Tuỳ biến sẵn tối đa 5 câu trả lời mẫu; khi đang họp hoặc không tiện nghe máy, chỉ cần rê chuột vào nút **Từ chối ▴** để chọn lời nhắn — cuộc gọi được từ chối lịch sự và tin nhắn tự động gửi ngay vào khung chat của người gọi.
-     - **Hội thoại**: Chỉ chọn lưu những hội thoại cần thiết (theo hội thoại đang mở, ID hoặc liên kết chat); mặc định không lưu gì, dữ liệu thô được ghi cục bộ trong thư mục người dùng phục vụ đọc và lập báo cáo về sau.
+     - **Hội thoại**: Chỉ chọn lưu những hội thoại cần thiết bằng nút theo dõi ngay trên từng hội thoại trong danh sách Zalo hoặc trong Zalux Studio (theo hội thoại đang mở, ID hoặc liên kết chat); mặc định không lưu gì, dữ liệu thô được ghi cục bộ trong thư mục người dùng phục vụ đọc và lập báo cáo về sau.
 
 ---
 

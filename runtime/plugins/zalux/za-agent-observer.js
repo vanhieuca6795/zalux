@@ -436,23 +436,27 @@
     return record;
   }
 
+  function getConversationInfoFromElement(node) {
+    if (!node || isExcludedNode(node)) return null;
+    const info = getConversationData(node);
+    if (!info || !info.id) return null;
+    let name = info.name;
+    if (name === info.id) {
+      try {
+        const nameNode = node.querySelector('.conv-item-title__name');
+        const domName = cleanLabel(nameNode && nameNode.textContent);
+        if (domName) name = domName;
+      } catch (_) {}
+    }
+    return { id: info.id, name: name || info.id };
+  }
+
   function getCurrentConversationFromDom() {
     let activeNodes = [];
     try { activeNodes = document.querySelectorAll(CONV_ACTIVE_SELECTOR); } catch (_) {}
     for (const node of activeNodes) {
-      if (isExcludedNode(node)) continue;
-      const info = getConversationData(node);
-      if (info && info.id) {
-        let name = info.name;
-        if (name === info.id) {
-          try {
-            const nameNode = node.querySelector('.conv-item-title__name');
-            const domName = cleanLabel(nameNode && nameNode.textContent);
-            if (domName) name = domName;
-          } catch (_) {}
-        }
-        return { id: info.id, name: name || info.id };
-      }
+      const info = getConversationInfoFromElement(node);
+      if (info) return info;
     }
 
     let chatNodes = [];
@@ -827,6 +831,11 @@
     getCurrentConversation: () => {
       const current = reportCurrent();
       return current ? { id: current.id, name: current.name } : null;
+    },
+    getConversationFromElement: (node) => {
+      const info = getConversationInfoFromElement(node);
+      if (info) reportDetected(info.id, info.name);
+      return info;
     },
     refreshSelection: () => refreshSelection(true),
     scan: () => {

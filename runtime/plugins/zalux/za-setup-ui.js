@@ -1446,6 +1446,10 @@
     renderAgentPanel();
   }
 
+  function notifyAgentChanged() {
+    try { window.dispatchEvent(new CustomEvent('zalux:agent-state-changed')); } catch (_) {}
+  }
+
   async function saveConversation(payload, message) {
     if (!agent || typeof agent.setConversation !== 'function') return;
     try {
@@ -1453,6 +1457,7 @@
       renderAgentPanel();
       const observer = window.__zaluxAgentObserver;
       if (observer && typeof observer.refreshSelection === 'function') observer.refreshSelection();
+      notifyAgentChanged();
       if (message) toast(message);
     } catch (err) {
       const detail = err && err.message
@@ -1691,6 +1696,7 @@
         try {
           agentState = normalizeAgentState(await agent.setEnabled(agentEnable.checked));
           renderAgentPanel();
+          notifyAgentChanged();
           toast(agentEnable.checked ? 'Đã bật cơ chế lưu hội thoại' : 'Đã tắt lưu tin nhắn');
         } catch (err) {
           toast('Lỗi: ' + (err?.message || err));
@@ -1894,6 +1900,11 @@
   }, 1500);
 
   window.addEventListener('zalux:open-setup', open);
+  window.addEventListener('zalux:agent-state-changed', () => {
+    void refreshAgentState();
+    const observer = window.__zaluxAgentObserver;
+    if (observer && typeof observer.refreshSelection === 'function') observer.refreshSelection();
+  });
   window.addEventListener('keydown', (e) => {
     if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'p') {
       e.preventDefault();
