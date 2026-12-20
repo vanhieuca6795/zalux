@@ -53,6 +53,7 @@
     setConversation: (conversation) => ipcRenderer.invoke('za-agent:set-conversation', conversation),
     detect: (conversation) => ipcRenderer.send('za-agent:detect', conversation),
     ingest: (message) => ipcRenderer.send('za-agent:ingest', message),
+    openData: (target, conversationId) => ipcRenderer.invoke('za-agent:open-data', { target, conversationId }),
   };
 
   try {
@@ -113,9 +114,18 @@
   function mountSetupUi() {
     try {
       if (!location.pathname.endsWith('/pc-dist/index.html')) return;
+      // Observer giữ lại từ đầu để bắt kịp luồng dữ liệu; phần UI (nặng hơn)
+      // được chèn lúc trang rảnh để không cạnh tranh với lúc Zalo dựng giao diện.
       injectMainWorldScript('za-agent-observer.js');
-      injectMainWorldScript('za-agent-ui.js');
-      injectMainWorldScript('za-setup-ui.js');
+      const mountUi = () => {
+        injectMainWorldScript('za-agent-ui.js');
+        injectMainWorldScript('za-setup-ui.js');
+      };
+      if (typeof requestIdleCallback === 'function') {
+        requestIdleCallback(mountUi, { timeout: 1200 });
+      } else {
+        setTimeout(mountUi, 150);
+      }
     } catch (_) {}
   }
 

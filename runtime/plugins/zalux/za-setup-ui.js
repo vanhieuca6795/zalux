@@ -46,6 +46,7 @@
     ringtone: ['classic', 'vintage', 'marimba', 'marimba-waiting', 'waiting', 'hold', 'urgent', 'old', 'toy', 'futuristic', 'spell', 'zalo'],
     noti: ['pop', 'longpop', 'chime', 'bells', 'bubble', 'positive', 'magic', 'scifi', 'interface', 'elevator', 'doorbell', 'digital', 'flute', 'confirm'],
   };
+  const FOLDER_ICON = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 6.5A2.5 2.5 0 0 1 6 4h3.2l1.8 2H18a2.5 2.5 0 0 1 2.5 2.5v9A2.5 2.5 0 0 1 18 20H6a2.5 2.5 0 0 1-2.5-2.5z"/></svg>';
   const PLAY = '<svg class="za-ico-play" width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true"><path d="M3.4 2.1l6.4 3.9-6.4 3.9z"/></svg>';
   const PAUSE = '<svg class="za-ico-pause" width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true"><rect x="2.6" y="2" width="2.4" height="8" rx=".6"/><rect x="7" y="2" width="2.4" height="8" rx=".6"/></svg>';
   const CHECK = '<svg class="za-check" width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 7.2l3 3 6-6.4"/></svg>';
@@ -68,7 +69,10 @@
     'Đang ngoài đường ồn quá, lát về mình gọi lại nha.',
   ];
 
-  if (!document.getElementById('za-setup-style')) {
+  // CSS đầy đủ của Studio (~25 KB) được chèn trì hoãn tới khi trang rảnh hoặc
+  // lúc mở Studio để không cạnh tranh thời gian khởi động của Zalo.
+  function ensureSetupStyle() {
+    if (document.getElementById('za-setup-style')) return;
     const st = document.createElement('style');
     st.id = 'za-setup-style';
     st.textContent = `
@@ -908,6 +912,51 @@
         font-size: 11.5px;
         line-height: 1.55;
       }
+      .za-agent-open-btn {
+        height: 26px;
+        padding: 0 8px;
+        font-size: 11px;
+      }
+      .za-agent-storage {
+        flex: 0 0 auto;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+        padding: 0 2px;
+        font-size: 10.5px;
+        color: var(--za-muted);
+      }
+      .za-agent-path {
+        flex: 1;
+        min-width: 0;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        user-select: text;
+        font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        opacity: .9;
+      }
+      .za-agent-row-open {
+        flex: 0 0 auto;
+        width: 26px;
+        height: 26px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0;
+        border-radius: 7px;
+        border: 1px solid var(--za-border);
+        background: transparent;
+        color: var(--za-muted);
+        cursor: pointer;
+        transition: background 130ms var(--za-ease), color 130ms var(--za-ease), border-color 130ms var(--za-ease);
+      }
+      .za-agent-row-open:hover {
+        background: var(--za-accent-soft);
+        border-color: rgba(11, 124, 255, .4);
+        color: #8cc4ff;
+      }
 
       .za-toast {
         position: fixed;
@@ -934,6 +983,13 @@
       }
     `;
     (document.head || document.documentElement).appendChild(st);
+  }
+
+  if (!document.getElementById('za-setup-tab-style')) {
+    const tabStyle = document.createElement('style');
+    tabStyle.id = 'za-setup-tab-style';
+    tabStyle.textContent = '#za-setup-tab.selected{color:var(--za-accent,#0b7cff);}#za-setup-tab .mmi-icon-wr svg{display:block;width:25px;height:25px;}';
+    (document.head || document.documentElement).appendChild(tabStyle);
   }
 
   function toast(text) {
@@ -995,6 +1051,7 @@
     known: [],
     totalMessages: 0,
     totalSavedConversations: 0,
+    storageDir: '',
   };
   const selected = { ringtone: '', noti: '' };
   let activeSoundKind = 'ringtone';
@@ -1328,6 +1385,7 @@
       known: Array.isArray(snapshot.known) ? snapshot.known : [],
       totalMessages: Number(snapshot.totalMessages) || 0,
       totalSavedConversations: Number(snapshot.totalSavedConversations) || conversations.length,
+      storageDir: typeof snapshot.storageDir === 'string' ? snapshot.storageDir : '',
     };
   }
 
@@ -1358,6 +1416,13 @@
       else if (!agentState.enabled) summary.textContent = 'Đang tắt — không lưu tin nhắn nào';
       else if (!agentState.totalSavedConversations) summary.textContent = 'Chưa chọn hội thoại nào — sẽ không lưu';
       else summary.textContent = `Đang lưu ${agentState.totalSavedConversations} hội thoại • ${agentState.totalMessages} tin nhắn`;
+    }
+
+    const pathEl = overlay.querySelector('[data-agent-path]');
+    if (pathEl) {
+      const storagePath = agentState.storageDir || '';
+      pathEl.textContent = storagePath || '—';
+      pathEl.title = storagePath;
     }
 
     const listEl = overlay.querySelector('[data-agent-list]');
@@ -1416,6 +1481,7 @@
           <div class="za-agent-name"></div>
           <div class="za-agent-sub"></div>
         </div>
+        ${row.saved ? `<button type="button" class="za-agent-row-open" title="Mở file dữ liệu hội thoại này" aria-label="Mở file dữ liệu hội thoại này">${FOLDER_ICON}</button>` : ''}
       </div>`);
       node.querySelector('.za-agent-name').textContent = row.name || row.id;
       const parts = [row.id];
@@ -1431,6 +1497,10 @@
           void saveConversation({ id: row.id, name: row.name, save: false }, `Đã ngừng lưu hội thoại “${label}”`);
         }
       });
+      const openBtn = node.querySelector('.za-agent-row-open');
+      if (openBtn) {
+        openBtn.addEventListener('click', () => { void openAgentData('conversation', row.id); });
+      }
       listEl.appendChild(node);
     }
   }
@@ -1448,6 +1518,28 @@
 
   function notifyAgentChanged() {
     try { window.dispatchEvent(new CustomEvent('zalux:agent-state-changed')); } catch (_) {}
+  }
+
+  async function openAgentData(target, conversationId) {
+    if (!agent || typeof agent.openData !== 'function') {
+      toast('Không mở được dữ liệu trong phiên bản này');
+      return;
+    }
+    try {
+      const res = await agent.openData(target, conversationId);
+      if (res && res.opened === 'dir' && res.note === 'empty') {
+        toast('Chưa có tin nhắn nào được lưu cho hội thoại này — đã mở thư mục dữ liệu');
+      } else if (res && res.opened === 'file') {
+        toast('Đã chỉ tới file dữ liệu trong thư mục');
+      } else if (res && res.path) {
+        toast('Đã mở thư mục dữ liệu');
+      }
+    } catch (err) {
+      const detail = err && err.message
+        ? String(err.message).replace(/^Error invoking remote method ['"][^'"]+['"]:\s*(?:Error:\s*)?/, '')
+        : 'Lỗi không xác định';
+      toast('Lỗi: ' + detail);
+    }
   }
 
   async function saveConversation(payload, message) {
@@ -1484,6 +1576,7 @@
   }
 
   function build() {
+    ensureSetupStyle();
     overlay = el(`<div id="za-setup-overlay" hidden>
       <div id="za-setup-modal" role="dialog" aria-modal="true" aria-label="Zalux">
         <div class="za-head">
@@ -1605,7 +1698,13 @@
 
             <div class="za-agent-bar">
               <span class="za-agent-summary" data-agent-summary>Chưa chọn hội thoại nào — sẽ không lưu</span>
+              <button type="button" class="za-agent-btn za-agent-open-btn" data-agent-open-dir title="Mở thư mục chứa dữ liệu đã lưu">${FOLDER_ICON}Mở dữ liệu</button>
               <button type="button" class="za-agent-btn" data-agent-add-current>+ Hội thoại đang mở</button>
+            </div>
+
+            <div class="za-agent-storage">
+              <span>Lưu tại:</span>
+              <span class="za-agent-path" data-agent-path>—</span>
             </div>
 
             <div class="za-agent-list" data-agent-list></div>
@@ -1707,6 +1806,9 @@
 
     const agentAddCurrent = overlay.querySelector('[data-agent-add-current]');
     if (agentAddCurrent) agentAddCurrent.addEventListener('click', addCurrentConversation);
+
+    const agentOpenDir = overlay.querySelector('[data-agent-open-dir]');
+    if (agentOpenDir) agentOpenDir.addEventListener('click', () => { void openAgentData('messages'); });
 
     const agentInput = overlay.querySelector('[data-agent-input]');
     const agentAddBtn = overlay.querySelector('[data-agent-add-btn]');
@@ -1893,11 +1995,37 @@
   installTab();
   ensureBadgeObserver();
   syncUnreadBadgeFromDom();
+  // Sidebar của Zalo dựng xong muộn hơn script này: thử lại nhanh trong lúc
+  // khởi động để tab Zalux xuất hiện ngay khi thanh điều hướng có sẵn.
+  let tabReadyTimer = 0;
+  let tabReadyTries = 0;
+  function ensureTabReady() {
+    if (tabReadyTimer) return;
+    const tick = () => {
+      tabReadyTimer = 0;
+      if (installTab()) {
+        ensureBadgeObserver();
+        syncUnreadBadgeFromDom();
+        if (badgeObservedRoot && badgeObservedRoot.isConnected) return;
+      }
+      if (++tabReadyTries < 48) tabReadyTimer = setTimeout(tick, 250);
+    };
+    tabReadyTimer = setTimeout(tick, 120);
+  }
+  ensureTabReady();
+  // Chèn CSS Studio sau khi trang rảnh (hoặc ngay khi mở Studio trong build()).
+  const idleStyle = () => { try { if (document.body) ensureSetupStyle(); } catch (_) {} };
+  if (typeof window.requestIdleCallback === 'function') {
+    window.requestIdleCallback(idleStyle, { timeout: 2500 });
+  } else {
+    setTimeout(idleStyle, 1200);
+  }
   setInterval(() => {
+    if (document.hidden) return;
     if (!document.getElementById('za-setup-tab')) installTab();
     ensureBadgeObserver();
     syncUnreadBadgeFromDom();
-  }, 1500);
+  }, 3000);
 
   window.addEventListener('zalux:open-setup', open);
   window.addEventListener('zalux:agent-state-changed', () => {

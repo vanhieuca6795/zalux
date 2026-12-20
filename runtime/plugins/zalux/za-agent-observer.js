@@ -21,6 +21,7 @@
 
   const selectedIds = new Set();
   const reportedKnown = new Map();
+  const convInfoCache = new WeakMap();
   const domNodeLastSignature = new WeakMap();
   const sentKeys = new Set();
   const networkSentKeys = new Set();
@@ -438,17 +439,23 @@
 
   function getConversationInfoFromElement(node) {
     if (!node || isExcludedNode(node)) return null;
+    let domName = '';
+    try {
+      const nameNode = node.querySelector('.conv-item-title__name');
+      domName = cleanLabel(nameNode && nameNode.textContent);
+    } catch (_) {}
+    const cached = convInfoCache.get(node);
+    if (cached && (!domName || domName === cached.name)) return cached;
+    // Tên trên DOM đổi khác cache: node có thể đã bị React dùng lại cho hội thoại
+    // khác (hoặc hội thoại đổi tên) nên phải trích xuất lại ID thay vì dùng cache cũ.
+    // Trích xuất React fiber khá nặng (đi ngược tối đa 28 tầng + BFS) nên chỉ làm
+    // một lần cho mỗi DOM node; các lần quét sau chỉ đọc lại tên hiển thị.
     const info = getConversationData(node);
     if (!info || !info.id) return null;
-    let name = info.name;
-    if (name === info.id) {
-      try {
-        const nameNode = node.querySelector('.conv-item-title__name');
-        const domName = cleanLabel(nameNode && nameNode.textContent);
-        if (domName) name = domName;
-      } catch (_) {}
-    }
-    return { id: info.id, name: name || info.id };
+    const name = domName || info.name || info.id;
+    const out = { id: info.id, name };
+    convInfoCache.set(node, out);
+    return out;
   }
 
   function getCurrentConversationFromDom() {
@@ -461,7 +468,7 @@
 
     let chatNodes = [];
     try { chatNodes = document.querySelectorAll(CHAT_ITEM_SELECTOR); } catch (_) {}
-    const limit = Math.min(chatNodes.length, 8);
+    const limit = Math.min(chatNodes.length, 4);
     for (let i = 0; i < limit; i++) {
       const data = getMessageData(chatNodes[i]);
       if (!data || !data.conversation) continue;
@@ -490,17 +497,8 @@
     for (let i = 0; i < limit; i++) {
       const node = nodes[i];
       if (!node || isExcludedNode(node)) continue;
-      const info = getConversationData(node);
-      if (!info) continue;
-      let name = info.name;
-      if (name === info.id) {
-        try {
-          const nameNode = node.querySelector('.conv-item-title__name');
-          const domName = cleanLabel(nameNode && nameNode.textContent);
-          if (domName) name = domName;
-        } catch (_) {}
-      }
-      reportDetected(info.id, name);
+      const info = getConversationInfoFromElement(node);
+      if (info) reportDetected(info.id, info.name);
     }
   }
 
@@ -553,6 +551,9 @@
   }
 
   function scanDomMessages(current) {
+    // Không có hội thoại nào đang được theo dõi thì bỏ qua hoàn toàn việc duyệt DOM tin nhắn.
+    if (!selectedIds.size) return;
+    if (!current || !selectedIds.has(current.id)) return;
     let nodes = [];
     try { nodes = document.querySelectorAll(CHAT_ITEM_SELECTOR); } catch (_) {}
     const limit = Math.min(nodes.length, 300);
@@ -640,6 +641,7 @@
   }
 
   function processJsonPayload(data) {
+    if (!selectedIds.size) return;
     if (!data || typeof data !== 'object') return;
     const stack = [{ value: data, depth: 0 }];
     let visited = 0;
@@ -697,6 +699,7 @@
         function wrappedFetch() {
           const args = arguments;
           const promise = origFetch.apply(this, args);
+          if (!selectedIds.size) return promise;
           try {
             let rawUrl = '';
             if (typeof args[0] === 'string') rawUrl = args[0];
@@ -734,6 +737,7 @@
           return origOpen.apply(this, arguments);
         };
         proto.send = function () {
+          if (!selectedIds.size) return origSend.apply(this, arguments);
           try {
             const xhr = this;
             if (!xhr.__zaluxAgentHooked && isZaloApiUrl(xhr.__zaluxAgentUrl)) {
@@ -770,6 +774,7 @@
             if (isZaloApiUrl(String(url || '')) && socket && typeof socket.addEventListener === 'function') {
               socket.addEventListener('message', (event) => {
                 try {
+                  if (!selectedIds.size) return;
                   const data = event && event.data;
                   if (typeof data !== 'string') return;
                   const json = parsePayloadText(data);
@@ -803,29 +808,39 @@
     scanDomMessages(current);
   }
 
+  let scanTimer = 0;
   function onDomMutation() {
-    if (window.__zaluxAgentScanRaf) return;
-    window.__zaluxAgentScanRaf = requestAnimationFrame(() => {
-      window.__zaluxAgentScanRaf = 0;
+    // Gộp mọi thay đổi DOM trong một cửa sổ ngắn thay vì quét theo từng frame:
+    // lúc Zalo khởi động/đồng bộ, DOM đổi liên tục nên quét mỗi frame rất nặng.
+    if (scanTimer) return;
+    scanTimer = setTimeout(() => {
+      scanTimer = 0;
+      if (document.hidden) return;
       try { scan(); } catch (_) {}
-    });
+    }, 350);
   }
 
   installNetworkHooks();
   refreshSelection(true);
+  try {
+    window.addEventListener('zalux:agent-state-changed', () => {
+      refreshSelection(true);
+      onDomMutation();
+    });
+  } catch (_) {}
 
   try {
     const observer = new MutationObserver(onDomMutation);
     observer.observe(document.documentElement || document.body, {
       childList: true,
       subtree: true,
-      characterData: true,
     });
   } catch (_) {}
 
   setInterval(() => {
+    if (document.hidden) return;
     try { scan(); } catch (_) {}
-  }, 1500);
+  }, 3000);
 
   window.__zaluxAgentObserver = {
     getCurrentConversation: () => {

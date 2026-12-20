@@ -204,10 +204,13 @@
     let rows = [];
     try { rows = document.querySelectorAll('.conv-item'); } catch (_) {}
     const activeRows = new Set();
+    const placements = [];
     const viewportW = window.innerWidth || 1280;
     const viewportH = window.innerHeight || 800;
     let processed = 0;
 
+    // Đọc toàn bộ rect trước rồi mới ghi style: tránh layout thrashing khi có
+    // nhiều hội thoại (đọc/ghi xen kẽ buộc trình duyệt tính lại layout mỗi dòng).
     for (const row of rows) {
       if (processed++ > 160) break;
       if (!row || !row.isConnected) continue;
@@ -232,7 +235,12 @@
       if (btn.dataset.agentName !== info.name) btn.dataset.agentName = info.name || info.id;
       const x = Math.round(rect.left + 5);
       const y = Math.round(rect.top + 5);
-      btn.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+      placements.push([btn, x, y]);
+    }
+
+    for (const [btn, x, y] of placements) {
+      const transform = `translate3d(${x}px, ${y}px, 0)`;
+      if (btn.style.transform !== transform) btn.style.transform = transform;
     }
 
     for (const [row, btn] of Array.from(rowButtons.entries())) {
@@ -250,15 +258,22 @@
     if (updateTimer) return;
     updateTimer = setTimeout(() => {
       updateTimer = 0;
-      if (rafId) {
-        scheduleUpdate();
-        return;
-      }
+      if (document.hidden || rafId) return;
       rafId = requestAnimationFrame(() => {
         rafId = 0;
         try { updateOverlay(); } catch (_) {}
       });
-    }, 70);
+    }, 140);
+  }
+
+  function isOwnMutation(record) {
+    const target = record && record.target;
+    const node = target && target.nodeType === 1 ? target : (target && target.parentElement);
+    try {
+      return !!(node && typeof node.closest === 'function' && node.closest('#za-agent-row-layer, .za-agent-toast'));
+    } catch (_) {
+      return false;
+    }
   }
 
   function init() {
@@ -273,7 +288,14 @@
     scheduleUpdate();
 
     try {
-      const observer = new MutationObserver(scheduleUpdate);
+      const observer = new MutationObserver((records) => {
+        for (const record of records) {
+          if (!isOwnMutation(record)) {
+            scheduleUpdate();
+            return;
+          }
+        }
+      });
       observer.observe(document.documentElement || document.body, {
         childList: true,
         subtree: true,
@@ -285,12 +307,18 @@
       loadState(true);
       scheduleUpdate();
     });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) return;
+      loadState(true);
+      scheduleUpdate();
+    });
     setInterval(() => {
+      if (document.hidden) return;
       try {
         loadState(false);
         scheduleUpdate();
       } catch (_) {}
-    }, 1500);
+    }, 3000);
   }
 
   window.__zaluxAgentUi = {
