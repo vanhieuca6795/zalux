@@ -1050,6 +1050,7 @@
     conversations: [],
     known: [],
     totalMessages: 0,
+    totalMedia: 0,
     totalSavedConversations: 0,
     storageDir: '',
   };
@@ -1376,7 +1377,7 @@
 
   function normalizeAgentState(snapshot) {
     if (!snapshot || typeof snapshot !== 'object') {
-      return { enabled: true, conversations: [], known: [], totalMessages: 0, totalSavedConversations: 0 };
+      return { enabled: true, conversations: [], known: [], totalMessages: 0, totalMedia: 0, totalSavedConversations: 0, storageDir: '' };
     }
     const conversations = Array.isArray(snapshot.conversations) ? snapshot.conversations : [];
     return {
@@ -1384,6 +1385,7 @@
       conversations,
       known: Array.isArray(snapshot.known) ? snapshot.known : [],
       totalMessages: Number(snapshot.totalMessages) || 0,
+      totalMedia: Number(snapshot.totalMedia) || 0,
       totalSavedConversations: Number(snapshot.totalSavedConversations) || conversations.length,
       storageDir: typeof snapshot.storageDir === 'string' ? snapshot.storageDir : '',
     };
@@ -1415,7 +1417,11 @@
       if (!agent) summary.textContent = 'Không khả dụng';
       else if (!agentState.enabled) summary.textContent = 'Đang tắt — không lưu tin nhắn nào';
       else if (!agentState.totalSavedConversations) summary.textContent = 'Chưa chọn hội thoại nào — sẽ không lưu';
-      else summary.textContent = `Đang lưu ${agentState.totalSavedConversations} hội thoại • ${agentState.totalMessages} tin nhắn`;
+      else {
+        const parts = [`${agentState.totalSavedConversations} hội thoại`, `${agentState.totalMessages} tin nhắn`];
+        if (agentState.totalMedia > 0) parts.push(`${agentState.totalMedia} media`);
+        summary.textContent = `Đang lưu ${parts.join(' • ')}`;
+      }
     }
 
     const pathEl = overlay.querySelector('[data-agent-path]');
@@ -1443,16 +1449,19 @@
         name: item.name || id,
         saved: true,
         count: Number(item.count) || 0,
+        mediaCount: Number(item.mediaCount) || 0,
       });
     }
     for (const item of agentState.known) {
       if (!item || !item.id) continue;
       const id = String(item.id);
       const count = Number(item.count) || 0;
+      const mediaCount = Number(item.mediaCount) || 0;
       const existing = rowsMap.get(id);
       if (existing) {
         existing.name = existing.name || item.name || id;
         existing.count = Math.max(existing.count, count);
+        existing.mediaCount = Math.max(existing.mediaCount || 0, mediaCount);
         existing.saved = existing.saved || Boolean(item.saved);
       } else {
         rowsMap.set(id, {
@@ -1460,6 +1469,7 @@
           name: item.name || id,
           saved: Boolean(item.saved),
           count,
+          mediaCount,
         });
       }
     }
@@ -1481,11 +1491,12 @@
           <div class="za-agent-name"></div>
           <div class="za-agent-sub"></div>
         </div>
-        ${row.saved ? `<button type="button" class="za-agent-row-open" title="Mở file dữ liệu hội thoại này" aria-label="Mở file dữ liệu hội thoại này">${FOLDER_ICON}</button>` : ''}
+        ${row.saved ? `<button type="button" class="za-agent-row-open" title="Mở thư mục dữ liệu hội thoại này" aria-label="Mở thư mục dữ liệu hội thoại này">${FOLDER_ICON}</button>` : ''}
       </div>`);
       node.querySelector('.za-agent-name').textContent = row.name || row.id;
       const parts = [row.id];
       if (row.count > 0) parts.push(`${row.count} tin`);
+      if (row.mediaCount > 0) parts.push(`${row.mediaCount} media`);
       parts.push(row.saved ? 'đang lưu' : 'chưa lưu');
       node.querySelector('.za-agent-sub').textContent = parts.join(' • ');
       const input = node.querySelector('input');
@@ -1528,11 +1539,11 @@
     try {
       const res = await agent.openData(target, conversationId);
       if (res && res.opened === 'dir' && res.note === 'empty') {
-        toast('Chưa có tin nhắn nào được lưu cho hội thoại này — đã mở thư mục dữ liệu');
+        toast('Chưa có tin nhắn nào được lưu cho hội thoại này — đã mở thư mục trống');
       } else if (res && res.opened === 'file') {
         toast('Đã chỉ tới file dữ liệu trong thư mục');
       } else if (res && res.path) {
-        toast('Đã mở thư mục dữ liệu');
+        toast('Đã mở thư mục dữ liệu hội thoại');
       }
     } catch (err) {
       const detail = err && err.message
@@ -1808,7 +1819,7 @@
     if (agentAddCurrent) agentAddCurrent.addEventListener('click', addCurrentConversation);
 
     const agentOpenDir = overlay.querySelector('[data-agent-open-dir]');
-    if (agentOpenDir) agentOpenDir.addEventListener('click', () => { void openAgentData('messages'); });
+    if (agentOpenDir) agentOpenDir.addEventListener('click', () => { void openAgentData('conversations'); });
 
     const agentInput = overlay.querySelector('[data-agent-input]');
     const agentAddBtn = overlay.querySelector('[data-agent-add-btn]');

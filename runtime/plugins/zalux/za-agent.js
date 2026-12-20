@@ -25,24 +25,20 @@ function init() {
 
   ipcMain.handle('za-agent:open-data', async (_event, payload) => {
     const data = payload && typeof payload === 'object' ? payload : {};
-    const target = String(data.target || 'messages');
+    const target = String(data.target || 'conversations');
     const paths = store._paths;
 
-    try {
-      fs.mkdirSync(paths.messagesDir, { recursive: true, mode: 0o700 });
-    } catch (_) {}
+    try { store.flush(); } catch (_) {}
 
     if (target === 'conversation') {
       const id = normalizeConversationId(data.conversationId);
       if (!id) throw new Error('ID hội thoại không hợp lệ');
-      const file = paths.messageFilePath(id);
-      if (fs.existsSync(file)) {
-        shell.showItemInFolder(file);
-        return { ok: true, opened: 'file', path: file };
-      }
-      const err = await shell.openPath(paths.messagesDir);
+      const state = store.ensureConversationFolder(id);
+      const dir = state.paths.dir;
+      const hasMessages = state.records.length > 0;
+      const err = await shell.openPath(dir);
       if (err) throw new Error(err);
-      return { ok: true, opened: 'dir', path: paths.messagesDir, note: 'empty' };
+      return { ok: true, opened: 'dir', path: dir, note: hasMessages ? '' : 'empty' };
     }
 
     if (target === 'config') {
@@ -55,7 +51,7 @@ function init() {
       return { ok: true, opened: 'dir', path: path.dirname(paths.configPath) };
     }
 
-    const dir = target === 'root' ? path.dirname(paths.messagesDir) : paths.messagesDir;
+    const dir = target === 'root' ? paths.rootDir : paths.conversationsDir;
     try {
       fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     } catch (_) {}

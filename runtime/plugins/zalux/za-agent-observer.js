@@ -22,6 +22,7 @@
   const selectedIds = new Set();
   const reportedKnown = new Map();
   const convInfoCache = new WeakMap();
+  const messageMetaMap = new WeakMap();
   const domNodeLastSignature = new WeakMap();
   const sentKeys = new Set();
   const networkSentKeys = new Set();
@@ -242,9 +243,23 @@
     const seenMessages = new Set();
     let conversation = null;
     let senderName = '';
-    const addMessage = (candidate) => {
+    const addMessage = (candidate, album) => {
+      if (!candidate || typeof candidate !== 'object') return;
+      // Album ảnh (msgType 2503) bọc các message con (photo/video) trong mảng `message`.
+      // Tách thành từng message con để lưu đủ ảnh + caption thay vì 1 bản ghi rỗng.
+      if (
+        candidate.msgType === 2503 &&
+        Array.isArray(candidate.message) &&
+        candidate.message.some((child) => isMessageLike(child))
+      ) {
+        const children = candidate.message.filter((child) => isMessageLike(child));
+        const albumId = cleanIdValue(candidate.cliMsgId) || cleanIdValue(candidate.msgId);
+        children.forEach((child, idx) => addMessage(child, { albumId, albumIndex: idx }));
+        return;
+      }
       if (isMessageLike(candidate) && !seenMessages.has(candidate)) {
         seenMessages.add(candidate);
+        if (album && album.albumId) messageMetaMap.set(candidate, album);
         messages.push(candidate);
       }
     };
@@ -365,26 +380,137 @@
   }
 
   function extractMessageText(message, node) {
-    const candidates = [message.message, message.content, message.text, message.caption];
-    for (const value of candidates) {
-      if (typeof value === 'string') {
-        const text = cleanText(value);
-        if (text) return text;
-      } else if (value && typeof value === 'object') {
-        const inner = value.text || value.content || value.msg || value.caption;
-        if (typeof inner === 'string') {
-          const text = cleanText(inner);
+    const body = message && message.message;
+    if (typeof body === 'string') {
+      const text = cleanText(body);
+      if (text) return text;
+    } else if (body && typeof body === 'object' && !Array.isArray(body)) {
+      // Photo (msgType 2) đặt caption ở title; link (msgType 6) đặt nội dung chính ở title.
+      const innerCandidates = [body.title, body.text, body.content, body.description, body.caption, body.msg];
+      for (const value of innerCandidates) {
+        if (typeof value === 'string') {
+          const text = cleanText(value);
           if (text) return text;
         }
       }
+      return '';
     }
-    let contentNode = null;
-    try { contentNode = node.querySelector('.chat-content'); } catch (_) {}
-    if (!contentNode) contentNode = node;
-    return cleanText(contentNode.innerText || contentNode.textContent || '');
+    const topCandidates = [message && message.content, message && message.text, message && message.caption, message && message.msg];
+    for (const value of topCandidates) {
+      if (typeof value === 'string') {
+        const text = cleanText(value);
+        if (text) return text;
+      }
+    }
+    if (body === undefined) {
+      let contentNode = null;
+      try { contentNode = node.querySelector('.chat-content'); } catch (_) {}
+      if (!contentNode) contentNode = node;
+      return cleanText(contentNode.innerText || contentNode.textContent || '');
+    }
+    return '';
   }
 
-  function buildMessageRecord(message, info, node, current) {
+  function extractQuote(message) {
+    const q = message && message.quote;
+    if (!q || typeof q !== 'object' || Array.isArray(q)) return null;
+    if (!Object.keys(q).length) return null;
+    let rawText = q.text !== undefined
+      ? q.text
+      : (q.content !== undefined ? q.content : (q.msg !== undefined ? q.msg : (q.message !== undefined ? q.message : '')));
+    if (rawText && typeof rawText === 'object' && !Array.isArray(rawText)) {
+      rawText = rawText.title || rawText.text || rawText.content || rawText.msg || '';
+    }
+    const text = typeof rawText === 'string' ? cleanText(rawText).slice(0, 4000) : '';
+    const senderName = cleanLabel(q.senderName || q.ownerName || q.dName || q.fromName || q.displayName || '');
+    const msgId = cleanIdValue(q.msgId || q.globalMsgId || q.cliMsgId || q.messageId || '');
+    if (!text && !senderName && !msgId) return null;
+    const out = {};
+    if (msgId) out.msgId = msgId;
+    if (senderName) out.senderName = senderName;
+    if (text) out.text = text;
+    return out;
+  }
+
+  function deriveKind(message, type, mediaCount) {
+    const origin = String((message && message.originMsgType) || '').toLowerCase();
+    if (type === '1') return 'text';
+    if (type === '2') return 'photo';
+    if (type === '3' || origin.indexOf('sticker') >= 0) return 'sticker';
+    if (type === '6' || origin.indexOf('link') >= 0 || origin.indexOf('recommended') >= 0) return 'link';
+    if (type === '18' || origin.indexOf('video') >= 0) return 'video';
+    if (type === '2503') return 'system';
+    if (mediaCount > 0) return 'photo';
+    return 'text';
+  }
+
+  function srcToMediaItem(src, width, height) {
+    const raw = String(src || '');
+    if (!raw) return null;
+    const w = Math.max(0, Math.floor(Number(width) || 0));
+    const h = Math.max(0, Math.floor(Number(height) || 0));
+    if (raw.indexOf('file://') === 0) {
+      try {
+        const parsed = new URL(raw);
+        const localPath = decodeURIComponent(parsed.pathname);
+        if (!localPath) return null;
+        return { path: localPath, width: w, height: h };
+      } catch (_) {
+        return null;
+      }
+    }
+    if (/^https?:\/\//i.test(raw)) {
+      return { url: raw, width: w, height: h };
+    }
+    return null;
+  }
+
+  function collectDomMedia(node) {
+    const blocks = new Map();
+    const all = [];
+    let imgs = [];
+    try { imgs = node.querySelectorAll('.chat-content img'); } catch (_) { imgs = []; }
+    for (const img of imgs) {
+      if (!img || typeof img.closest !== 'function') continue;
+      try {
+        // Không dùng [class*="reaction"] vì cả bong bóng tin có reaction cũng mang class "-reaction";
+        // chỉ loại đúng icon cảm xúc/avatar.
+        if (img.closest('.zavatar, .message-sender-name-bubble, .message-sender-name-wrapper, .msg-reaction-icon, .react-icon, .reaction-shadow, #za-setup-overlay, .za-agent-row-layer')) continue;
+      } catch (_) {}
+      const cls = String(img.className || '');
+      if (cls.indexOf('default-react-icon-thumb') >= 0 || cls.indexOf('react-icon') >= 0) continue;
+      const src = img.currentSrc || img.getAttribute('src') || img.src || '';
+      const w = Number(img.naturalWidth) || 0;
+      const h = Number(img.naturalHeight) || 0;
+      if (w && h && w < 40 && h < 40) continue;
+      const item = srcToMediaItem(src, w, h);
+      if (!item) continue;
+      all.push(item);
+      let block = null;
+      try { block = img.closest('[id^="bb_msg_id_"]'); } catch (_) {}
+      let blockId = '';
+      if (block && block.id && block.id.indexOf('bb_msg_id_') === 0) {
+        blockId = block.id.slice('bb_msg_id_'.length);
+      }
+      if (blockId) {
+        const arr = blocks.get(blockId) || [];
+        arr.push(item);
+        blocks.set(blockId, arr);
+      }
+      // Tên file cache Zalo bắt đầu bằng cliMsgId (kể cả từng ảnh trong album),
+      // nên dùng khoá phụ này để nối đúng ảnh với tin dù ID DOM khác msgId.
+      let srcName = '';
+      try { srcName = decodeURIComponent(String(src).split(/[?#]/)[0].split('/').pop() || ''); } catch (_) { srcName = ''; }
+      const srcKeyMatch = /^([A-Za-z0-9-]{6,})_/.exec(srcName);
+      const srcKey = srcKeyMatch ? srcKeyMatch[1] : '';
+      if (srcKey && srcKey !== blockId) {
+        blocks.set(srcKey, [item]);
+      }
+    }
+    return { all, blocks };
+  }
+
+  function buildMessageRecord(message, info, node, current, domMedia) {
     if (!message) return null;
     const conversation = info.conversation;
     let conversationId = (conversation && normalizeId(conversation.userId)) ||
@@ -419,7 +545,49 @@
     const type = typeRaw !== undefined && typeRaw !== null && typeRaw !== ''
       ? cleanLabel(typeRaw).slice(0, 64)
       : 'text';
+
+    const body = message.message;
+    let linkUrl = '';
+    if (body && typeof body === 'object' && !Array.isArray(body) && typeof body.href === 'string') {
+      linkUrl = cleanLabel(body.href).slice(0, 2048);
+    }
+
+    const meta = messageMetaMap.get(message) || null;
+    const cliMsgId = cleanIdValue(message.cliMsgId || message.clientMsgId || '');
+    const mediaKind = type === '18' ? 'video_thumb' : (type === '6' ? 'link_thumb' : 'image');
+    let mediaItems = [];
+    if (domMedia) {
+      // ID DOM (bb_msg_id_...) và tên file cache là cliMsgId; album có ID riêng ở cha.
+      const directBlock = (cliMsgId && domMedia.blocks.get(cliMsgId)) || (msgId && domMedia.blocks.get(msgId));
+      if (directBlock && directBlock.length) {
+        mediaItems = (meta && meta.albumId) ? [directBlock[0]] : directBlock.slice(0, 12);
+      } else if (meta && meta.albumId) {
+        const albumBlock = domMedia.blocks.get(meta.albumId);
+        if (albumBlock && albumBlock[meta.albumIndex]) mediaItems = [albumBlock[meta.albumIndex]];
+      }
+    }
+    if (!mediaItems.length && body && typeof body === 'object' && !Array.isArray(body)) {
+      const remote = body.normalUrl || body.hdUrl || body.oriUrl || body.thumbUrl || body.thumb || '';
+      if (typeof remote === 'string' && /^https?:\/\//i.test(remote) && (type === '2' || type === '18' || type === '6')) {
+        let params = {};
+        try { params = JSON.parse(body.params || '{}') || {}; } catch (_) {}
+        mediaItems = [{
+          url: remote,
+          width: Number(body.width || params.width) || 0,
+          height: Number(body.height || params.height) || 0,
+        }];
+      }
+    }
+    const media = mediaItems.map((item) => {
+      const out = { kind: mediaKind, width: item.width || 0, height: item.height || 0 };
+      if (item.path) out.path = item.path;
+      if (item.url) out.url = item.url;
+      return out;
+    });
+
     const text = extractMessageText(message, node);
+    const quote = extractQuote(message);
+    const kind = deriveKind(message, type, media.length);
     const raw = safeRaw(message, 2, new Set(), { count: 0 });
 
     const record = {
@@ -431,8 +599,12 @@
       senderId: senderId || undefined,
       senderName: senderName || undefined,
       type: type || 'text',
+      kind,
       text,
     };
+    if (linkUrl) record.linkUrl = linkUrl;
+    if (quote) record.quote = quote;
+    if (media.length) record.media = media;
     if (raw && typeof raw === 'object') record.raw = raw;
     return record;
   }
@@ -562,11 +734,15 @@
       if (!node || isExcludedNode(node)) continue;
       const info = getMessageData(node);
       if (!info || !info.messages || !info.messages.length) continue;
+      const domMedia = collectDomMedia(node);
       for (const message of info.messages) {
-        const record = buildMessageRecord(message, info, node, current);
+        const record = buildMessageRecord(message, info, node, current, domMedia);
         if (!record) continue;
         if (!selectedIds.has(record.conversationId)) continue;
-        const signature = `${record.msgId || ''}|${record.ts}|${record.direction}|${String(record.text || '').slice(0, 200)}`;
+        const mediaSig = Array.isArray(record.media)
+          ? record.media.map((m) => m.path || m.url || '').join(',')
+          : '';
+        const signature = `${record.msgId || ''}|${record.ts}|${record.direction}|${String(record.text || '').slice(0, 200)}|${mediaSig}`;
         let seenSignatures = domNodeLastSignature.get(node);
         if (!seenSignatures) {
           seenSignatures = new Set();
@@ -579,7 +755,7 @@
           seenSignatures.delete(first);
         }
         const key = record.msgId
-          ? `${record.conversationId}:${record.msgId}`
+          ? `${record.conversationId}:${record.msgId}${mediaSig ? `:m:${hashString(mediaSig)}` : ''}`
           : `dom:${record.conversationId}:${hashString(signature)}`;
         if (!rememberKey(sentKeys, key)) continue;
         sendIngest(record);
@@ -617,6 +793,7 @@
     else if (/^(in|received|recv)$/i.test(String(explicitDir))) direction = 'in';
     else if (fromRaw !== '') direction = 'in';
     const typeRaw = normalizeField(obj, ['msgType', 'msg_type', 'type']);
+    const type = typeRaw !== '' ? cleanLabel(typeRaw).slice(0, 64) || 'text' : 'text';
     const record = {
       conversationId,
       msgId: msgIdRaw ? cleanIdValue(msgIdRaw) : undefined,
@@ -624,9 +801,12 @@
       direction,
       senderId: fromRaw ? cleanIdValue(fromRaw) : undefined,
       senderName: cleanLabel(normalizeField(obj, ['dName', 'senderName', 'sender_name', 'fromName', 'from_name'])) || undefined,
-      type: typeRaw !== '' ? cleanLabel(typeRaw).slice(0, 64) || 'text' : 'text',
+      type,
+      kind: deriveKind(obj, type, 0),
       text,
     };
+    const quote = extractQuote(obj);
+    if (quote) record.quote = quote;
     const raw = safeRaw(obj, 2, new Set(), { count: 0 });
     if (raw && typeof raw === 'object') record.raw = raw;
     return record;

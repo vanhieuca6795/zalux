@@ -1045,7 +1045,13 @@ function init() {
     app.on('second-instance', () => showMainWindow());
     app.on('activate', () => showMainWindow());
     // Khi thoát thật thì cho phép `hide()` (không biến thành minimize).
-    app.on('before-quit', () => { global.__zaluxQuitting = true; });
+    app.on('before-quit', () => {
+      global.__zaluxQuitting = true;
+      try {
+        const agentStore = require('./za-agent').getStore();
+        if (agentStore) agentStore.flush();
+      } catch (_) {}
+    });
   } catch (_) {}
 
   setupPrivacy();
